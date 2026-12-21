@@ -5,3 +5,9 @@ Desktop.ini
 .env
 .env.*
 !.env.example
+/data/
+/node_modules/
+/.wrangler/
+/dist/
+.dev.vars
+.dev.vars.*

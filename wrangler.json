@@ -1,0 +1,14 @@
+{
+  "name": "miller-management-api",
+  "main": "worker/index.mjs",
+  "vars": { "PAGES_BASE": "https://msmuunlight.github.io/MillerManagement/" },
+  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.txt"], "fallthrough": true }],
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "miller-management",
+      "database_id": "6a9d138f-3620-4ce7-a209-0db0241c1f70"
+    }
+  ]
+}

@@ -3,14 +3,96 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Miller Website</title>
+    <title>Miller Management</title>
     <link rel="stylesheet" href="assets/css/styles.css">
     <script src="assets/js/main.js" defer></script>
   </head>
-  <body>
+  <body hidden>
+    <header class="topbar">
+      <a class="brand" href="#home">
+        <img src="/assets/images/miller-icon.svg" alt="Miller" width="48" height="48">
+        Miller Management
+      </a>
+      <nav aria-label="Main">
+        <a href="#home">Home</a>
+        <a href="#roster">Roster</a>
+        <a href="#projects">Projects</a>
+      </nav>
+      <form id="sign-out" method="post" action="/logout">
+        <button>Sign out</button>
+      </form>
+    </header>
     <main>
+      <section id="home">
+      <img class="crest" src="/assets/images/miller-icon.svg" width="96" height="96" alt="">
       <h1>Miller</h1>
-      <p>Our website is coming soon.</p>
+      <div class="label">Management</div>
+      <p id="status" role="status">Checking your session…</p>
+      <small id="identity"></small>
+      <details hidden id="access">
+        <summary>Manage access</summary>
+        <p>Enter the Discord ID from their Home tab. Select any combination. Existing permissions stay in place.</p>
+        <form id="grant">
+          <label>Discord user ID<input name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20"></label>
+          <label><input type="checkbox" name="permission" value="researcher"> Add projects</label>
+          <label><input type="checkbox" name="permission" value="roster_add"> Add employees to the roster</label>
+          <label><input type="checkbox" name="permission" value="roster_editor"> Edit and remove employees</label>
+          <button>Grant access</button>
+        </form>
+        <p role="status" id="access-status"></p>
+        <ul id="grants"></ul>
+      </details>
+      </section>
+      <section hidden id="roster">
+        <div class="label">Miller Management</div>
+        <header>
+          <h2>Roster</h2>
+          <button hidden id="add">+ Add employee</button>
+        </header>
+        <p role="status" id="notice"></p>
+        <div class="scroll">
+          <table hidden aria-label="Miller employees">
+            <thead><tr><th>Character name</th><th>Discord name</th><th>Title</th><th hidden id="actions">Actions</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section hidden id="projects">
+        <div class="label">Miller Management</div>
+        <header>
+          <h2>Projects</h2>
+          <button hidden id="new-project">+ Add project</button>
+        </header>
+        <p role="status" id="project-status"></p>
+        <div id="ongoing"></div>
+        <details hidden id="archive">
+          <summary>Completed projects</summary>
+          <div id="completed"></div>
+        </details>
+      </section>
     </main>
+    <dialog aria-labelledby="heading">
+      <form id="editor">
+        <h3 id="heading"></h3>
+        <label>Character name<input name="character" required maxlength="100"></label>
+        <label>Discord name<input name="discord" required maxlength="100"></label>
+        <label>Title<select name="title" required></select></label>
+        <p role="alert" id="problem"></p>
+        <button type="button" id="cancel">Cancel</button>
+        <button>Save</button>
+      </form>
+    </dialog>
+    <dialog id="project-dialog" aria-labelledby="project-heading">
+      <form id="project-form">
+        <h3 id="project-heading">Add project</h3>
+        <label>Title<input name="title" required maxlength="120"></label>
+        <label>Description<textarea name="description" required rows="4" maxlength="4000"></textarea></label>
+        <label>Needed materials<textarea name="materials" required rows="4" maxlength="4000" placeholder="One material per line, including quantity"></textarea></label>
+        <label>Image URL (optional)<input type="url" name="image" maxlength="2048" placeholder="https://example.com/image.jpg"></label>
+        <p role="alert" id="project-error"></p>
+        <button type="button" id="dismiss">Cancel</button>
+        <button type="submit">Save project</button>
+      </form>
+    </dialog>
   </body>
 </html>

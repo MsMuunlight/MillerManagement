@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "scripts": {
+    "build:pages": "node build-pages.mjs",
+    "check:worker": "wrangler deploy --dry-run --outdir .wrangler/check",
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=assets/js/main.js"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "wrangler": "^4.176.0"
+  }
+}

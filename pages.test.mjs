@@ -1,0 +1,321 @@
+import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { setImmediate as settle } from 'node:timers/promises';
+import { JSDOM } from 'jsdom';
+
+const html = readFileSync('index.html', 'utf8');
+const script = readFileSync('assets/js/main.js', 'utf8');
+const employee = { id: 7, character: 'River', discord: 'river', title: 'Lead' };
+const project = { id: 3, title: 'Bridge', description: '<b>Repair</b>',
+  materials: ' Wood \n\n Nails ', image: 'https://example.org/photo.jpg' };
+
+function page(t, hash = '#home') {
+  const { window } = new JSDOM(html, { url: 'https://example.org/' });
+  t.after(() => window.close());
+  const { document, FormData, Option } = window;
+  const $ = selector => document.querySelector(selector);
+  const all = selector => [...document.querySelectorAll(selector)];
+  const events = {};
+  const redirects = [], posts = [], alerts = [], timers = new Map();
+  const data = {
+    session: { user: { id: '42', name: 'Alex', username: 'alex' }, remaining: 5000, admin: true },
+    access: { rows: [] },
+    roster: { rows: [employee], titles: ['Lead'], canAdd: true, canEdit: true },
+    projects: { rows: [project], canAdd: true, canEdit: true }
+  };
+  const state = { data, $, all, posts, alerts, timers, redirects, document, confirmed: true,
+    status: {}, events, location: { hash, replace: url => redirects.push(url) } };
+  // Drive lifecycle events and session time independently of jsdom's own page load.
+  for (const dialog of all('dialog')) {
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+  }
+  async function fetch(url, options = {}) {
+    const key = url.slice('/api/'.length);
+    if (options.method === 'POST') posts.push([url, JSON.parse(options.body)]);
+    const status = state.status[options.method === 'POST' ? 'post' : key] ?? 200;
+    return { status, ok: status === 200, json: () => data[key] };
+  }
+  runInNewContext(script, {
+    document, FormData, Option, fetch, location: state.location,
+    window: { addEventListener: (name, fn) => { events[name] = fn; }, scrollTo() {} },
+    confirm: () => state.confirmed, alert: message => alerts.push(message),
+    setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn)
+  }, { filename: fileURLToPath(new URL('./assets/js/main.js', import.meta.url)) });
+  state.start = async () => { await events.pageshow(); await settle(); };
+  state.go = async hash => { state.location.hash = hash; events.hashchange(); await settle(); };
+  state.click = async selector => {
+    const target = $(selector);
+    const toggle = target.matches('summary') && once(target.parentElement, 'toggle');
+    target.click();
+    if (toggle) await toggle;
+    await settle();
+  };
+  state.fill = (selector, values) => {
+    for (const [name, value] of Object.entries(values))
+      $(selector + ' [name="' + name + '"]').value = value;
+  };
+  return state;
+}
+
+test('home verifies identity, controls admin visibility and expires the session', async t => {
+  const p = page(t, '#unknown');
+  const { $, events, timers } = p;
+  assert.ok(p.document.body.hidden);
+  await p.start();
+  assert.equal($('#status').textContent, 'Signed in as Alex (@alex)');
+  assert.equal($('#identity').textContent, 'Discord ID: 42');
+  assert.equal($('#access').hidden, false);
+  assert.equal($('nav [aria-current=page]').hash, '#home');
+  assert.equal($('#sign-out').method, 'post');
+  assert.equal($('#sign-out').getAttribute('action'), '/logout');
+  p.data.session.admin = false;
+  p.data.session.remaining = 100;
+  await events.focus();
+  assert.ok($('#access').hidden);
+  assert.deepEqual([...timers.values()], [100]);
+  timers.keys().next().value();
+  assert.ok(p.document.body.hidden);
+  assert.deepEqual(p.redirects, ['/']);
+});
+
+test('page restore closes dialogs and rejects a different account', async t => {
+  const p = page(t, '#roster');
+  await p.start();
+  await p.click('#add');
+  assert.ok(p.$('dialog').open);
+  p.events.pagehide();
+  assert.ok(p.document.body.hidden);
+  assert.equal(p.$('dialog').open, false);
+  p.data.session.user.id = '99';
+  await p.start();
+  assert.deepEqual(p.redirects, ['/']);
+});
+
+for (const [key, hash, selector, error] of [
+  ['session', '#home', 'body', /verify your session/],
+  ['access', '#home', '#access-status', /load access/],
+  ['roster', '#roster', '#notice', /load the roster/],
+  ['projects', '#projects', '#project-status', /load projects/]
+]) {
+  for (const status of [401, 500]) test(key + ' handles HTTP ' + status, async t => {
+    const p = page(t, hash);
+    p.status[key] = status;
+    await p.start();
+    if (key === 'access') await p.click('summary');
+    if (status === 401) assert.deepEqual(p.redirects, ['/']);
+    else assert.match(p.$(selector).textContent, error);
+  });
+}
+
+test('admin validates, grants multiple permissions and confirms individual revocation', async t => {
+  const p = page(t);
+  const { $, click } = p;
+  await p.start();
+  await click('#access summary');
+  assert.match($('#access-status').textContent, /No additional/);
+  const id = '123456789012345678';
+  p.fill('#grant', { id });
+  await click('#grant button');
+  assert.match($('#access-status').textContent, /at least one/);
+  await click('[value=researcher]');
+  await click('[value=roster_add]');
+  p.status.post = 400;
+  await click('#grant button');
+  assert.match($('#access-status').textContent, /valid Discord/);
+  p.status.post = 200;
+  p.data.access.rows = [{ id, role: 'researcher' }];
+  await click('#grant button');
+  assert.deepEqual(p.posts.at(-1), ['/api/access', { action: 'grant', id, roles: ['researcher', 'roster_add'] }]);
+  assert.match($('#grants li').textContent, /Add projects/);
+  assert.equal($('#grant input').value, '');
+  p.confirmed = false;
+  await click('#grants button');
+  assert.equal(p.posts.length, 2);
+  p.confirmed = true;
+  p.data.access.rows = [];
+  await click('#grants button');
+  assert.deepEqual(p.posts.at(-1), ['/api/access', { action: 'revoke', id, role: 'researcher' }]);
+  assert.equal($('#grants').childElementCount, 0);
+});
+
+test('roster supports legacy titles, editing, adding and confirmed removal', async t => {
+  const p = page(t, '#roster');
+  const { $, click, fill } = p;
+  p.data.roster.titles = ['Manager'];
+  await p.start();
+  assert.deepEqual(p.all('td').slice(0,3).map(cell => cell.textContent), ['River','river','Lead']);
+  await click('td button');
+  assert.match($('option:checked').textContent, /current only/);
+  fill('#editor', { title: 'Manager' });
+  await click('#editor button:last-child');
+  assert.deepEqual(p.posts.pop(), ['/api/roster', { ...employee, title: 'Manager', action: 'edit' }]);
+  await click('#add');
+  assert.equal($('select').options.length, 2);
+  const fields = { character: 'Sam', discord: 'sam', title: 'Manager' };
+  fill('#editor', fields);
+  await click('#editor button:last-child');
+  assert.deepEqual(p.posts.pop(), ['/api/roster', { ...fields, action: 'add' }]);
+  p.confirmed = false;
+  await click('td button:last-child');
+  assert.equal(p.posts.length, 0);
+  p.confirmed = true;
+  p.data.roster.rows = [];
+  await click('td button:last-child');
+  assert.deepEqual(p.posts.pop(), ['/api/roster', { action: 'remove', id: 7 }]);
+  assert.ok($('table').hidden);
+  assert.match($('#notice').textContent, /No employees/);
+});
+
+test('projects render text, materials, image fallback and archive transitions', async t => {
+  const p = page(t, '#projects');
+  const { $, click } = p;
+  await p.start();
+  assert.equal($('article p').textContent, project.description);
+  assert.deepEqual(p.all('article li').map(li => li.textContent), ['Wood','Nails']);
+  assert.equal($('article a').href, project.image);
+  assert.equal($('article a').rel, 'noopener noreferrer');
+  $('article img').onerror();
+  assert.match($('article a').textContent, /Open image/);
+  for (const action of ['complete', 'reopen']) {
+    p.data.projects.rows = [{ ...project, completed: action === 'complete' }];
+    await click('footer button:nth-child(2)');
+    assert.deepEqual(p.posts.pop(), ['/api/projects', { id: 3, action }]);
+    assert.equal($('#archive').hidden, action === 'reopen');
+    assert.equal($('#completed').childElementCount, Number(action === 'complete'));
+  }
+  p.confirmed = false;
+  await click('.delete-project');
+  assert.equal(p.posts.length, 0);
+  p.confirmed = true;
+  p.data.projects.rows = [];
+  await click('.delete-project');
+  assert.deepEqual(p.posts.pop(), ['/api/projects', { id: 3, action: 'delete' }]);
+  assert.match($('#project-status').textContent, /No ongoing/);
+});
+
+test('project edit preserves fields and add starts with a blank form', async t => {
+  const p = page(t, '#projects');
+  await p.start();
+  await p.click('footer button');
+  p.fill('#project-form', { title: 'Road' });
+  await p.click('#project-form [type=submit]');
+  assert.deepEqual(p.posts.pop(), ['/api/projects', { ...project, title: 'Road', action: 'edit' }]);
+  await p.click('#new-project');
+  assert.equal(p.$('#project-form input').value, '');
+  const fields = { title: 'Roof', description: 'Fix', materials: 'Tiles', image: '' };
+  p.fill('#project-form', fields);
+  await p.click('#project-form [type=submit]');
+  assert.deepEqual(p.posts.pop(), ['/api/projects', { ...fields, id: 0, action: 'add' }]);
+  assert.equal(p.$('#project-dialog').open, false);
+});
+
+for (const [key, add, edit, submit, error, cancel, validation] of [
+  ['roster', '#add', 'td button', '#editor button:last-child', '#problem', '#cancel', /three fields/],
+  ['projects', '#new-project', 'footer button', '#project-form [type=submit]', '#project-error', '#dismiss', /HTTPS/]
+]) {
+  test(key + ' separates read, add and edit permissions', async t => {
+    const p = page(t, '#' + key);
+    Object.assign(p.data[key], { canEdit: false, canAdd: false });
+    await p.start();
+    assert.ok(p.$(add).hidden);
+    assert.equal(p.$(edit), null);
+    p.data[key].canAdd = true;
+    await p.go('#' + key);
+    assert.equal(p.$(add).hidden, false);
+    assert.equal(p.$(edit), null);
+    await p.click(add);
+    await p.click(cancel);
+    assert.equal(p.$('dialog[open]'), null);
+  });
+
+  test(key + ' keeps failed edits open for retry and redirects on expiry', async t => {
+    const p = page(t, '#' + key);
+    await p.start();
+    await p.click(edit);
+    for (const status of [400, 500, 401]) {
+      p.status.post = status;
+      p.$(submit).click();
+      assert.ok(p.$(submit).disabled);
+      await settle();
+      assert.equal(p.$(submit).disabled, false);
+      if (status === 401) assert.deepEqual(p.redirects, ['/']);
+      else {
+        assert.ok(p.$('dialog[open]'));
+        assert.match(p.$(error).textContent, status === 400 ? validation : /Could not save/);
+      }
+    }
+  });
+
+  test(key + ' ignores stale results after navigation', async t => {
+    const p = page(t);
+    await p.start();
+    const pending = Promise.withResolvers();
+    const original = p.data[key];
+    p.data[key] = pending.promise;
+    await p.go('#' + key);
+    await p.go('#home');
+    pending.resolve(original);
+    await settle();
+    assert.equal(p.$(edit), null);
+    assert.ok(p.$(add).hidden);
+    assert.deepEqual(p.all('main section:not([hidden])').map(node => node.id), ['home']);
+  });
+}
+
+
+test('failed project actions restore controls and report the failure', async t => {
+  const p = page(t, '#projects');
+  p.data.projects.rows = [project, { ...project, id: 4, image: '' }];
+  await p.start();
+  assert.equal(p.$('#project-status').textContent, '2 ongoing projects');
+  p.status.post = 500;
+  await p.click('footer button:nth-child(2)');
+  assert.match(p.$('#project-status').textContent, /Could not save/);
+  await p.click('.delete-project');
+  assert.match(p.alerts[0], /confirm deletion/);
+  assert.equal(p.$('footer button:disabled'), null);
+  assert.equal(p.all('article').length, 2);
+});
+
+test('failed removal keeps employees visible', async t => {
+  const p = page(t, '#roster');
+  p.data.roster.rows = [employee, { ...employee, id: 8, character: 'Sam' }];
+  delete p.data.roster.titles;
+  await p.start();
+  assert.equal(p.$('#notice').textContent, '2 employees');
+  p.status.post = 500;
+  await p.click('td button:last-child');
+  assert.match(p.$('#notice').textContent, /Could not save/);
+  assert.equal(p.all('tbody tr').length, 2);
+});
+
+test('failed grants retain selections and expired grants redirect', async t => {
+  const p = page(t);
+  await p.start();
+  await p.click('#access summary');
+  p.fill('#grant', { id: '123456789012345678' });
+  await p.click('[value=researcher]');
+  p.status.post = 500;
+  await p.click('#grant button');
+  assert.match(p.$('#access-status').textContent, /Could not load/);
+  assert.ok(p.$('[value=researcher]').checked);
+  p.status.post = 401;
+  await p.click('#grant button');
+  assert.deepEqual(p.redirects, ['/']);
+});
+
+test('leaving the roster before fetch resolves ignores the obsolete response', async t => {
+  const p = page(t);
+  await p.start();
+  p.status.roster = 401;
+  p.location.hash = '#roster';
+  p.events.hashchange();
+  await p.go('#home');
+  assert.deepEqual(p.redirects, []);
+  assert.equal(p.$('#home').hidden, false);
+});

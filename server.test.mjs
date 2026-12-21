@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { app } from './server.mjs';
+import { once } from 'node:events';
+import { openRoster } from './roster.mjs';
+import { mkdtempSync, unlinkSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+test('existing editor grants survive migration and revoked access stays revoked', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'miller-access-'));
+  const file = join(dir, 'test.sqlite');
+  const id = '123456789012345678';
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE role_grants(discord_id TEXT, role TEXT CHECK(role IN ('researcher','roster_editor')), PRIMARY KEY(discord_id,role)) STRICT;
+    INSERT INTO role_grants VALUES ('${id}','roster_editor'), ('${id}','researcher');`);
+  old.close();
+  const db = openRoster(file, ['Assistant']);
+  assert.deepEqual(db.access.roles(id).sort(), ['researcher','roster_add','roster_editor']);
+  db.access.change({id,action:'revoke',role:'roster_add'});
+  db.close();
+  const reopened = openRoster(file, ['Assistant']);
+  try { assert.deepEqual(reopened.access.roles(id).sort(), ['researcher','roster_editor']); }
+  finally { reopened.close(); unlinkSync(file); rmdirSync(dir); }
+});
+
+test('employee survives database reopen', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'miller-test-'));
+  const file = join(dir, 'test.sqlite');
+  const db = openRoster(file, ['Assistant']);
+  assert.equal(db.projects.change({action:'add',title:'Build',description:'Test',materials:'Wood'}),204);
+  db.change({action:'add',character:'Test',discord:'tester',title:'Assistant'});
+  db.close();
+  const reopened = openRoster(file, ['Manager']);
+  try {
+    const employee = reopened.list()[0];
+    assert.equal(reopened.projects.list()[0].title,'Build');
+    assert.equal(employee.title, 'Assistant');
+    assert.equal(reopened.change({...employee,action:'edit',character:'Updated'}),204);
+    assert.equal(reopened.change({...employee,action:'add'}),400);
+  }
+  finally { reopened.close(); unlinkSync(file); rmdirSync(dir); }
+});
+
+test('Discord login, callback validation and logout', async t => {
+  let calls = 0;
+  const config = {DISCORD_CLIENT_ID:'123', DISCORD_CLIENT_SECRET:'fake', ROSTER_ADMIN_ID:'42'};
+  let account = '42';
+  const server = app(config, async (url, options) => {
+    calls++;
+    if (url.endsWith('/token')) {
+      assert.equal(options.body.get('code'), 'test');
+      return Response.json({access_token:'mock'});
+    }
+    assert.equal(options.headers.Authorization, 'Bearer mock');
+    return Response.json({id:account, username:'tester', email:'private'});
+  }, ':memory:', ['Manager','Lead']);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const {request} = await import('node:http');
+  function visit(path, cookie='', method='GET', origin='http://localhost:8000', body) {
+    return new Promise((resolve,reject) => {
+      request({hostname:'127.0.0.1',port:server.address().port,path,method,
+        headers:{host:'localhost:8000',cookie,origin,'content-type':'application/json'}}, res => {
+        let body = '';
+        res.on('data', chunk => body += chunk);
+        res.on('end', () => resolve({body,status:res.statusCode,location:res.headers.location,
+          cookie:res.headers['set-cookie']?.[0].split(';')[0]}));
+      }).on('error',reject).end(JSON.stringify(body));
+    });
+  }
+  assert.equal((await visit('/.env')).status,404);
+  const guest = await visit('/');
+  assert.ok(guest.body.includes('<a href="/auth/discord">Continue with Discord</a>'));
+  assert.match((await visit('/?error=cancelled')).body, /Sign-in cancelled/);
+  assert.doesNotMatch(guest.body,/Roster|<nav|editor|main\.js/);
+  for (const route of ['/api/session','/api/roster','/api/projects','/assets/js/main.js'])
+    assert.equal((await visit(route)).status,401);
+  const login = await visit('/auth/discord');
+  assert.equal((await visit('/api/session',login.cookie)).status,401);
+  const params = new URL(login.location).searchParams;
+  assert.equal(params.get('scope'),'identify');
+  const callback = '/auth/discord/callback?state=' + params.get('state');
+  assert.equal((await visit(callback)).location,'/?error=expired');
+  const signed = await visit(callback+'&code=test',login.cookie);
+  assert.equal(signed.location,'/');
+  assert.match((await visit('/',signed.cookie)).body,/Roster/);
+  assert.equal((await visit('/assets/js/main.js',signed.cookie)).status,200);
+  assert.notEqual(signed.cookie,login.cookie);
+  assert.equal((await visit(callback+'&code=test',login.cookie)).location,'/?error=expired');
+  const user = async () => JSON.parse((await visit('/api/session',signed.cookie)).body).user;
+  assert.deepEqual(await user(),{id:'42',name:'tester',username:'tester'});
+  const path = '/api/roster';
+  const add = {action:'add', character:'Test', discord:'@tester', title:'Manager'};
+  const post = (data, cookie=signed.cookie, origin) => visit(path,cookie,'POST',origin,data);
+  assert.equal((await visit(path)).status,401);
+  assert.equal((await post(add,signed.cookie,'https://example.org')).status,403);
+  assert.equal((await post({...add,title:' '})).status,400);
+  assert.deepEqual(JSON.parse((await visit(path,signed.cookie)).body).titles,['Manager','Lead']);
+  assert.equal((await post({...add,title:'Other'})).status,400);
+  assert.equal((await post(add)).status,204);
+  assert.equal((await post({...add,action:'edit',id:1,title:'Lead'})).status,204);
+  account = '123456789012345678';
+  const second = await visit('/auth/discord');
+  const next = await visit('/auth/discord/callback?code=test&state='+new URL(second.location).searchParams.get('state'),second.cookie);
+  assert.equal((await post(add,next.cookie)).status,403);
+  const project = {action:'add',title:'Workshop',description:'Repair',materials:'Wood\nNails'};
+  const update = (change, cookie=signed.cookie) => visit('/api/projects',cookie,'POST',undefined,change);
+  const projects = async () => JSON.parse((await visit('/api/projects',next.cookie)).body);
+  assert.equal((await update(project,next.cookie)).status,403);
+  assert.equal((await update({...project,image:'javascript:alert(1)'})).status,400);
+  assert.equal((await update({...project,materials:' '})).status,400);
+  assert.equal((await update(project)).status,204);
+  assert.equal((await projects()).rows[0].image,'');
+  const image = 'https://example.com/workshop.jpg';
+  assert.equal((await update({...project,action:'edit',id:1,image})).status,204);
+  assert.equal((await projects()).rows[0].image,image);
+  assert.equal((await update({action:'complete',id:1})).status,204);
+  assert.equal((await projects()).rows[0].completed,1);
+  assert.equal((await update({action:'reopen',id:1})).status,204);
+  assert.equal((await projects()).rows[0].completed,0);
+  const assign = (role, action='grant', cookie=signed.cookie) =>
+    visit('/api/access',cookie,'POST',undefined,{id:account,role,action});
+  assert.equal((await visit('/api/access',next.cookie)).status,403);
+  assert.equal((await assign('researcher','grant',next.cookie)).status,403);
+  assert.equal((await assign('admin')).status,400);
+  assert.equal((await assign('researcher')).status,204);
+  assert.equal((await projects()).canAdd,true);
+  assert.equal((await projects()).canEdit,false);
+  assert.equal((await update(project,next.cookie)).status,204);
+  for (const action of ['complete','reopen','edit','delete'])
+    assert.equal((await update({...project,action,id:1},next.cookie)).status,403);
+  assert.equal((await post(add,next.cookie)).status,403);
+  assert.equal((await assign('researcher','revoke')).status,204);
+  const both = {action:'grant',id:account,roles:['researcher','roster_add']};
+  assert.equal((await visit('/api/access',signed.cookie,'POST',undefined,both)).status,204);
+  assert.equal((await projects()).canAdd,true);
+  const granted = JSON.parse((await visit(path,next.cookie)).body);
+  assert.equal(granted.canAdd,true);
+  assert.equal(granted.canEdit,false);
+  assert.deepEqual(granted.titles,['Manager','Lead']);
+  assert.equal((await post(add,next.cookie)).status,204);
+  assert.equal((await post({action:'remove',id:2},next.cookie)).status,403);
+  assert.equal((await assign('researcher','revoke')).status,204);
+  const deletion = {action:'delete',id:1};
+  assert.equal((await update(deletion,next.cookie)).status,403);
+  assert.equal((await update({action:'delete'})).status,400);
+  assert.equal((await update(deletion)).status,204);
+  assert.equal((await update(deletion)).status,404);
+  assert.deepEqual((await projects()).rows.map(row=>row.id),[2]);
+  assert.equal((await update({action:'complete',id:2})).status,204);
+  assert.equal((await update({action:'delete',id:2})).status,204);
+  assert.deepEqual((await projects()).rows,[]);
+  assert.equal((await update(project,next.cookie)).status,403);
+  assert.equal(JSON.parse((await visit(path,next.cookie)).body).canAdd,true);
+  assert.equal((await assign('roster_add','revoke')).status,204);
+  assert.equal((await assign('roster_editor')).status,204);
+  assert.equal((await post(add,next.cookie)).status,403);
+  assert.equal((await post({action:'remove',id:2},next.cookie)).status,204);
+  assert.equal((await assign('roster_editor','revoke')).status,204);
+  assert.equal((await post(add,next.cookie)).status,403);
+  const view = JSON.parse((await visit(path,next.cookie)).body);
+  assert.equal(view.canEdit,false);
+  assert.equal(view.rows[0].title,'Lead');
+  assert.equal((await post({action:'remove',id:1})).status,204);
+  assert.deepEqual(JSON.parse((await visit(path,signed.cookie)).body).rows,[]);
+  assert.equal((await visit('/logout',signed.cookie,'POST','https://example.org')).status,403);
+  await visit('/logout',signed.cookie,'POST');
+  assert.equal((await visit('/api/session',signed.cookie)).status,401);
+  assert.doesNotMatch((await visit('/',signed.cookie)).body,/Roster/);
+  const retry = await visit('/auth/discord');
+  const state = new URL(retry.location).searchParams.get('state');
+  assert.equal((await visit('/auth/discord/callback?error=access_denied&state='+state,retry.cookie)).location,'/?error=cancelled');
+  assert.equal(calls,4);
+});
