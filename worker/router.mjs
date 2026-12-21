@@ -45,14 +45,14 @@ async function route(request,env,resources) {
       return redirect('/?error=login',clear);
     try {
       const token = await resources.fetch('https://discord.com/api/oauth2/token',{
-        method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+        method:'POST',redirect:'manual',signal:AbortSignal.timeout(10000),
         body:new URLSearchParams({client_id,client_secret,redirect_uri,code,grant_type:'authorization_code'})
       });
       if (!token.ok) throw Error();
       const {access_token} = await token.json();
       if (!access_token) throw Error();
       const profile = await resources.fetch('https://discord.com/api/v10/users/@me',{
-        headers:{Authorization:'Bearer '+access_token},redirect:'error',signal:AbortSignal.timeout(10000)
+        headers:{Authorization:'Bearer '+access_token},redirect:'manual',signal:AbortSignal.timeout(10000)
       });
       if (!profile.ok) throw Error();
       const {id,username,global_name} = await profile.json();
@@ -89,7 +89,7 @@ async function route(request,env,resources) {
   if (!read || !assets.has(path)) return empty(404);
   // Only fetch known public files. Never forward browser cookies or query strings.
   const file = path === '/' ? 'index.html' : path.slice(1);
-  const response = await resources.fetch(new URL(file,env.PAGES_BASE).href,{redirect:'error'});
+  const response = await resources.fetch(new URL(file,env.PAGES_BASE).href,{redirect:'manual'});
   if (!response.ok) return empty(502);
   return new Response(response.body,{headers:{'Content-Type':assets.get(path)+'; charset=utf-8'}});
 }

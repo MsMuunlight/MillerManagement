@@ -15,6 +15,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   }
   let id = env.ROSTER_ADMIN_ID;
   const resources = {login:readFileSync('login.html','utf8'),titles:['Boss'],fetch:async (url,options) => {
+    assert.equal(options.redirect,'manual');
     if(url.endsWith('/token')) return Response.json({access_token:'fake'});
     if(url.endsWith('/@me')) return Response.json({id,username:'tester'});
     assert.equal(url,env.PAGES_BASE+'index.html');
