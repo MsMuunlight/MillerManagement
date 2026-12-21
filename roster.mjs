@@ -1,5 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
+import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers } from './admins.mjs';
 import { projects } from './projects.mjs';
+import { listChanges, saveTitle, titleChange, titleList } from './titles.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +21,12 @@ export function openRoster(path, titles = readTitles()) {
     path = fileURLToPath(new URL('./data/roster.sqlite', import.meta.url));
   }
   const db = new DatabaseSync(path);
+  db.exec(readFileSync(new URL('./d1/admins.sql', import.meta.url),'utf8'));
+  const isAdmin = db.prepare(checkAdmin);
+  db.exec(readFileSync(new URL('./d1/titles.sql', import.meta.url),'utf8'));
+  const changes = db.prepare(listChanges);
+  const updateTitle = db.prepare(saveTitle);
+  const getTitles = () => titleList(titles,changes.all());
   const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='role_grants'").get();
   const createGrants = `CREATE TABLE IF NOT EXISTS role_grants (
     discord_id TEXT NOT NULL,
@@ -49,6 +57,16 @@ export function openRoster(path, titles = readTitles()) {
   const current = db.prepare('SELECT title FROM employees WHERE id=?');
   return {
     projects: projects(db),
+    admins: {
+      rights: (id,owner) => adminRights(owner,owner ? null : isAdmin.get(id)),
+      revokers: () => db.prepare(listRevokers).all(),
+      list: () => db.prepare(listAdmins).all(),
+      change(input,ownerId) {
+        const sql = adminChange(input,ownerId);
+        if (!sql) return 400;
+        return db.prepare(sql).run(input.id).changes ? 204 : 409;
+      }
+    },
     access: {
       list: () => grants.all(),
       roles: id => roles.all(id).map(row => row.role),
@@ -66,7 +84,15 @@ export function openRoster(path, titles = readTitles()) {
         return 204;
       }
     },
-    titles,
+    get titles() { return getTitles(); },
+    titleStore: {
+      list: getTitles,
+      change(input) {
+        const {status,values} = titleChange(input,getTitles());
+        if (values) updateTitle.run(...values);
+        return status;
+      }
+    },
     list: () => list.all(),
     close: () => db.close(),
     change(input) {
@@ -77,7 +103,7 @@ export function openRoster(path, titles = readTitles()) {
       const values = [character, discord, title];
       if (!values.every(v => typeof v === 'string' && v.trim() && v.length <= 100)) return 400;
       const fields = values.map(v => v.trim());
-      if (!titles.includes(fields[2]) && !(action === 'edit' && current.get(id)?.title === fields[2])) return 400;
+      if (!getTitles().includes(fields[2]) && !(action === 'edit' && current.get(id)?.title === fields[2])) return 400;
       if (action === 'edit') return edit.run(...fields, id).changes ? 204 : 404;
       if (action !== 'add') return 400;
       add.run(...fields);

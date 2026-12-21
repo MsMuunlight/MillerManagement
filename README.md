@@ -33,7 +33,9 @@ Run `npm ci` once to install test dependencies. Run `npm test` for offline page 
 
 ### Access
 
-The account configured in ROSTER_ADMIN_ID can open Home → Manage access to grant or revoke roles by numeric Discord user ID. Verify the ID with the person before assigning access. These are local website roles stored in SQLite, independent of Discord server roles and roster titles. Changes apply on the next request. Reopen the tab to refresh its controls.
+All administrators can add administrators under Admin → Manage administrators. Only the Super Admin configured by ROSTER_ADMIN_ID can grant or withdraw permission to remove administrators. That permission works independently of admin status and remains until explicitly withdrawn. The Super Admin cannot be removed. Removing admin access preserves individual permissions. Apply both d1/admins.sql and d1/titles.sql before updating the live Worker. Local SQLite initializes these tables automatically.
+
+The account configured in ROSTER_ADMIN_ID can open Admin → Manage access to grant or revoke permissions by numeric Discord user ID. Verify the ID with the person before assigning access. Changes apply on the next request. Reopen the tab to refresh its controls.
 
 - All signed-in accounts can view the roster and projects.
 - Select any combination of Add projects, Add employees to the roster, and Edit and remove employees. Grant access keeps other permissions intact. Revoke removes one permission at a time.
@@ -42,7 +44,7 @@ The account configured in ROSTER_ADMIN_ID can open Home → Manage access to gra
 
 The Projects tab lists ongoing projects newest first. The roster administrator can add, edit, complete and reopen projects. Enter one material per line. Optional HTTPS images are loaded by the viewer's browser from the linked host. Only the URL is saved alongside project details in data/roster.sqlite.
 
-Edit `roster-titles.txt` to set the Title dropdown. Use one title per line in display order, up to 100 characters each. Restart the server after changes. Removing a title preserves existing assignments but prevents new ones.
+Use Admin → Roster titles to add or remove dropdown options. The database stores changes to the defaults in `roster-titles.txt`. Removing a title preserves existing assignments but prevents new ones. Titles do not grant permissions. Apply `d1/titles.sql` before deploying this Worker version. The local server creates this table automatically.
 
 The server requires Discord sign-in for Home, Roster, the application script and all API requests. Any signed-in Discord account can read the roster. No Discord server membership check is performed.
 

@@ -121,13 +121,25 @@ nav a[aria-current="page"] {
 nav a:hover, td button:hover, #cancel:hover { background: var(--line); }
 main { width: min(100%, 64rem); min-width: 0; }
 #identity { display: block; margin-bottom: 1rem; }
-#access { max-width: 32rem; margin: 1rem auto; text-align: left; font-size: 1rem; }
-#access summary { text-align: center; cursor: pointer; font-weight: 600; }
-#grant button { margin-top: 1rem; }
+#owner-badge:not([hidden]) { display: inline-block; color: var(--rose); border: 1px solid var(--line); border-radius: 2rem; background: var(--panel); padding: .35rem 1rem; font-size: .9rem; }
+#owner-status { border-left: 3px solid var(--rose); padding-left: 1rem; }
+#admin { max-width: 42rem; margin: auto; text-align: left; font-size: 1rem; }
+#admin summary { cursor: pointer; font-weight: 600; }
+.title-panel { background: var(--panel); padding: 1.25rem; margin: 1rem 0; border: 1px solid var(--line); border-radius: .6rem; }
+#title-form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+#title-form label { flex: 1 1 12rem; margin: 0; }
+#title-form input { display: block; margin-top: .3rem; }
+#title-list { list-style: none; margin: 0; padding: 0; }
+#title-list li { display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding: .5rem 0; }
+#title-list button { color: var(--rose); background: transparent; padding: .6rem; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 23rem) { nav a { font-size: .84rem; } }
+#grant button, #admins form button { margin-top: 1rem; }
+#delegation { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 #grant input[type="checkbox"] { width: 1.1rem; height: 1.1rem; vertical-align: middle; accent-color: var(--red); }
-#grants { padding: 0; }
-#grants li { display: flex; gap: .6rem; align-items: center; justify-content: space-between; padding: .75rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-#grants button { background: transparent; color: var(--rose); padding: .5rem; }
+#grants, #admins ul { padding: 0; }
+#grants li, #admins li { display: flex; gap: .6rem; align-items: center; justify-content: space-between; padding: .75rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#grants button, #admins li button { background: transparent; color: var(--rose); padding: .5rem; }
 body:has(#home[hidden]) main { align-self: start; margin-top: 5vh; }
 #roster, #projects { text-align: left; }
 header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
@@ -214,8 +226,8 @@ body.login, body:has(#home:not([hidden])) {
 .brand { font: 1.25rem Georgia, serif; }
 #sign-out button { background: transparent; border: 1px solid #635056; color: var(--ink); }
 nav a[aria-current="page"], article a, td button:first-child { color: var(--rose); }
-dialog, #access { background: var(--panel); border: 1px solid var(--line); }
-#access { padding: 1rem; border-radius: .6rem; }
+dialog, #admin details { background: var(--panel); border: 1px solid var(--line); }
+#admin details { padding: 1rem; border-radius: .6rem; margin-bottom: 1rem; }
 input, select, textarea { background: var(--ground); color: var(--ink); }
 :focus-visible, .topbar :focus-visible { outline: 2px solid var(--rose); outline-offset: 3px; }
 @media (max-width: 30rem) {

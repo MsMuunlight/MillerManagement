@@ -29,12 +29,14 @@ test('employee survives database reopen', () => {
   const dir = mkdtempSync(join(tmpdir(), 'miller-test-'));
   const file = join(dir, 'test.sqlite');
   const db = openRoster(file, ['Assistant']);
+  assert.equal(db.titleStore.change({action:'add', title:'Director'}),204);
   assert.equal(db.projects.change({action:'add',title:'Build',description:'Test',materials:'Wood'}),204);
   db.change({action:'add',character:'Test',discord:'tester',title:'Assistant'});
   db.close();
   const reopened = openRoster(file, ['Manager']);
   try {
     const employee = reopened.list()[0];
+    assert.ok(reopened.titles.includes('Director'));
     assert.equal(reopened.projects.list()[0].title,'Build');
     assert.equal(employee.title, 'Assistant');
     assert.equal(reopened.change({...employee,action:'edit',character:'Updated'}),204);
@@ -124,6 +126,40 @@ test('Discord login, callback validation and logout', async t => {
   const assign = (role, action='grant', cookie=signed.cookie) =>
     visit('/api/access',cookie,'POST',undefined,{id:account,role,action});
   assert.equal((await visit('/api/access',next.cookie)).status,403);
+  const admins = (action,id,cookie=signed.cookie) => visit('/api/admins',cookie,'POST',undefined,{action,id});
+  assert.equal((await admins('grant',account,next.cookie)).status,403);
+  assert.equal((await admins('grant','not-an-id')).status,400);
+  assert.equal((await admins('grant',account)).status,204);
+  assert.equal((await admins('grant',account)).status,409);
+  assert.equal((await visit('/api/access',next.cookie)).status,200);
+  assert.equal((await visit('/api/admins',next.cookie)).status,200);
+  const third='333333333333333333';
+  assert.equal((await admins('grant',third,next.cookie)).status,204);
+  assert.equal((await admins('revoke',third,next.cookie)).status,403);
+  assert.equal((await admins('delegate',account,next.cookie)).status,403);
+  for (const cookie of [signed.cookie,next.cookie]) {
+    const revoke = {action:'revoke',id:config.ROSTER_ADMIN_ID,roles:['researcher','roster_add','roster_editor']};
+    assert.equal((await visit('/api/access',cookie,'POST',undefined,revoke)).status,400);
+    assert.equal((await admins('revoke',config.ROSTER_ADMIN_ID,cookie)).status,cookie===signed.cookie?400:403);
+  }
+  const protectedSession = JSON.parse((await visit('/api/session',signed.cookie)).body);
+  assert.ok(protectedSession.owner && protectedSession.admin);
+  assert.equal((await admins('revoke',account)).status,204);
+  assert.equal((await admins('delegate',account)).status,204);
+  assert.equal((await admins('grant',account,next.cookie)).status,403);
+  assert.equal((await admins('revoke',config.ROSTER_ADMIN_ID,next.cookie)).status,400);
+  assert.equal((await admins('revoke',third,next.cookie)).status,204);
+  assert.equal((await admins('undelegate',account)).status,204);
+  assert.equal((await visit('/api/admins',next.cookie)).status,403);
+  assert.equal((await visit('/api/access',next.cookie)).status,403);
+  const titleChange = (action,title,cookie=signed.cookie) =>
+    visit('/api/titles',cookie,'POST',undefined,{action,title});
+  assert.equal((await titleChange('add','Test',next.cookie)).status,403);
+  assert.equal((await titleChange('add','  ')).status,400);
+  assert.equal((await titleChange('add','Assistant')).status,204);
+  assert.equal((await titleChange('add','assistant')).status,409);
+  assert.deepEqual(JSON.parse((await visit('/api/titles',signed.cookie)).body).rows,['Manager','Lead','Assistant']);
+  assert.equal((await titleChange('remove','Assistant')).status,204);
   assert.equal((await assign('researcher','grant',next.cookie)).status,403);
   assert.equal((await assign('admin')).status,400);
   assert.equal((await assign('researcher')).status,204);

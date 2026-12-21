@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { openRoster } from './roster.mjs';
+import { permits } from './admins.mjs';
 
 const origin = 'http://localhost:8000';
 const redirect_uri = origin + '/auth/discord/callback';
@@ -67,10 +68,15 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
       replace({}, 0);
       return redirect('/');
     }
-    const admin = Boolean(session?.user && session.user.id === ROSTER_ADMIN_ID);
-    if (['/api/roster','/api/projects','/api/access'].includes(pathname)) {
-      if (pathname === '/api/access' && !admin) return send(403);
+    const owner = Boolean(session?.user && session.user.id === ROSTER_ADMIN_ID);
+    const currentRights = () => roster.admins.rights(session.user.id,owner);
+    if (['/api/roster','/api/projects','/api/access','/api/titles','/api/admins'].includes(pathname)) {
+      const {admin,canRevoke} = currentRights();
+      if (pathname === '/api/admins' && !admin && !canRevoke) return send(403);
+      if (['/api/access','/api/titles'].includes(pathname) && !admin) return send(403);
       const store = pathname === '/api/projects' ? roster.projects :
+        pathname === '/api/admins' ? roster.admins :
+        pathname === '/api/titles' ? roster.titleStore :
         pathname === '/api/access' ? roster.access : roster;
       function permissions() {
         const roles = roster.access.roles(session.user.id);
@@ -81,8 +87,14 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
       }
       try {
         if (req.method === 'GET') {
+          if (store === roster.admins) return send(200,JSON.stringify({
+            rows:store.list().filter(row=>row.id!==ROSTER_ADMIN_ID),
+            revokers:owner ? store.revokers().filter(row=>row.id!==ROSTER_ADMIN_ID) : undefined
+          }),'application/json');
           const rights = permissions();
-          return send(200, JSON.stringify({...rights, rows: store.list(), titles: rights.canEdit || rights.canAdd ? store.titles : undefined}), 'application/json');
+          const rows = store === roster.access
+            ? store.list().filter(row => row.id !== ROSTER_ADMIN_ID) : store.list();
+          return send(200, JSON.stringify({...rights, rows, titles: rights.canEdit || rights.canAdd ? store.titles : undefined}), 'application/json');
         }
         if (req.headers.origin !== origin) return send(403);
         if (req.method !== 'POST') return send(405);
@@ -94,10 +106,15 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
           if (body.length > 32768) return send(413);
         }
         const change = JSON.parse(body);
+        if (store === roster.admins) {
+          if (!permits(currentRights(),change?.action)) return send(403);
+          return send(store.change(change,ROSTER_ADMIN_ID));
+        }
+        if (admin && !currentRights().admin) return send(403);
         const rights = permissions();
         if (!(change?.action === 'add' ? rights.canAdd : rights.canEdit)) return send(403);
         if (store === roster.access && change?.id === ROSTER_ADMIN_ID) return send(400);
-        const result = store.change(change);
+        const result = store.change(change,ROSTER_ADMIN_ID);
         return send(result);
       } catch (err) {
         return send(err instanceof SyntaxError ? 400 : 500);
@@ -106,7 +123,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
     if (req.method !== 'GET') return send(405);
     if (files.has(pathname)) return send(200, ...files.get(pathname));
     if (pathname === '/api/session')
-      return send(200, JSON.stringify({user: session.user, admin, remaining: session.until - Date.now()}), 'application/json');
+      return send(200, JSON.stringify({user: session.user, ...currentRights(), remaining: session.until - Date.now()}), 'application/json');
     if (pathname === '/auth/discord') {
       if (!configured) return redirect('/?error=setup');
       if (session?.user) return redirect('/');

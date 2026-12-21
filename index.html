@@ -17,6 +17,7 @@
         <a href="#home">Home</a>
         <a href="#roster">Roster</a>
         <a href="#projects">Projects</a>
+        <a hidden id="admin-link" href="#admin">Admin</a>
       </nav>
       <form id="sign-out" method="post" action="/logout">
         <button>Sign out</button>
@@ -29,6 +30,22 @@
       <div class="label">Management</div>
       <p id="status" role="status">Checking your session…</p>
       <small id="identity"></small>
+      <strong hidden id="owner-badge">Super Admin</strong>
+      </section>
+      <section hidden id="admin">
+      <div class="label">Miller Management</div>
+      <h2>Admin</h2>
+      <p hidden id="owner-status">You’re the Super Admin. Your access is protected. Only you can grant permission to remove administrators.</p>
+      <div class="title-panel">
+        <h3>Roster titles</h3>
+        <p>Removing a title leaves it on employees who already have it.</p>
+        <form id="title-form">
+          <label>New title<input name="title" required maxlength="100" autocomplete="off"></label>
+          <button>Add title</button>
+        </form>
+        <p role="status" id="title-status"></p>
+        <ul id="title-list"></ul>
+      </div>
       <details hidden id="access">
         <summary>Manage access</summary>
         <p>Enter the Discord ID from their Home tab. Select any combination. Existing permissions stay in place.</p>
@@ -41,6 +58,25 @@
         </form>
         <p role="status" id="access-status"></p>
         <ul id="grants"></ul>
+      </details>
+      <details hidden id="admins">
+        <summary>Manage administrators</summary>
+        <p>Administrators can add other administrators. Removing one requires separate permission. The Super Admin cannot be removed.</p>
+        <form id="admin-form">
+          <label>Discord user ID<input name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20" autocomplete="off"></label>
+          <button>Add administrator</button>
+        </form>
+        <p id="admin-status" role="status"></p>
+        <ul id="admin-list"></ul>
+        <div hidden id="delegation">
+          <h3>Who can remove admins?</h3>
+          <p>Grant this permission to any Discord user. It stays in effect until you revoke it, even if they lose admin access.</p>
+          <form id="delegate-form">
+            <label>Discord user ID<input name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20" autocomplete="off"></label>
+            <button>Allow admin removal</button>
+          </form>
+          <ul id="revokers"></ul>
+        </div>
       </details>
       </section>
       <section hidden id="roster">

@@ -9,7 +9,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   t.after(() => proxy.dispose());
   const env = {DB:proxy.env.DB,DISCORD_CLIENT_ID:'123',DISCORD_CLIENT_SECRET:'fake',
     ROSTER_ADMIN_ID:'111111111111111111',PAGES_BASE:'https://example.org/MillerManagement/'};
-  for (const file of ['schema','sessions']) {
+  for (const file of ['schema','sessions','titles','admins']) {
     const sql = readFileSync('d1/'+file+'.sql','utf8');
     for (const statement of sql.split(';').filter(s=>s.trim())) await env.DB.prepare(statement).run();
   }
@@ -50,11 +50,56 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/access',admin,access,'https://wrong.test')).status,403);
   assert.equal((await visit('/api/access',admin,access)).status,204);
   assert.equal((await visit('/api/roster',member,add)).status,204);
+  const title = {action:'add',title:'Lead'};
+  assert.equal((await visit('/api/titles',member,title)).status,403);
+  assert.equal((await visit('/api/titles',admin,title)).status,204);
+  assert.equal((await visit('/api/titles',admin,{action:'add',title:' lead '})).status,409);
+  assert.equal((await visit('/api/titles',admin,{action:'remove',title:'Boss'})).status,204);
+  const roster = await (await visit('/api/roster',member)).json();
+  assert.deepEqual(roster.titles,['Lead']);
+  assert.equal(roster.rows[0].title,'Boss');
+  assert.equal((await visit('/api/roster',member,add)).status,400);
+  assert.equal((await visit('/api/roster',member,{...add,title:'Lead'})).status,204);
   assert.equal((await visit('/api/projects',member,project)).status,204);
   assert.equal((await (await visit('/api/roster',member)).json()).rows[0].character,'Example');
   const remove={action:'delete',id:1};
   assert.equal((await visit('/api/projects',member,remove)).status,403);
-  assert.equal((await visit('/api/projects',admin,remove)).status,204);
+  const promote={action:'grant',id};
+  assert.equal((await visit('/api/admins',member,promote)).status,403);
+  assert.equal((await visit('/api/admins',admin,{action:'revoke',id:env.ROSTER_ADMIN_ID})).status,400);
+  assert.equal((await visit('/api/admins',admin,promote)).status,204);
+  assert.equal((await visit('/api/admins',admin,promote)).status,409);
+  assert.equal((await (await visit('/api/session',member)).json()).admin,true);
+  const third = '333333333333333333';
+  const removeAdmin = {action:'revoke',id:third};
+  assert.equal((await visit('/api/admins',member,{action:'grant',id:third})).status,204);
+  assert.equal((await visit('/api/admins',member,removeAdmin)).status,403);
+  assert.equal((await visit('/api/admins',member,{action:'delegate',id})).status,403);
+  assert.equal((await visit('/api/access',member)).status,200);
+  const ownerId=env.ROSTER_ADMIN_ID;
+  await env.DB.prepare('INSERT INTO role_grants VALUES (?,?)').bind(ownerId,'researcher').run();
+  for (const cookie of [admin,member]) {
+    const revoke = {action:'revoke',id:ownerId,roles:['researcher','roster_add','roster_editor']};
+    assert.equal((await visit('/api/access',cookie,revoke)).status,400);
+    assert.equal((await visit('/api/admins',cookie,revoke)).status,cookie===admin?400:403);
+    const grants=await (await visit('/api/access',cookie)).json();
+    assert.ok(grants.rows.every(row=>row.id!==ownerId));
+  }
+  const protectedSession=await (await visit('/api/session',admin)).json();
+  assert.ok(protectedSession.owner && protectedSession.admin);
+  assert.equal(await env.DB.prepare('SELECT role FROM role_grants WHERE discord_id=?').bind(ownerId).first('role'),'researcher');
+  assert.equal((await visit('/api/projects',member,remove)).status,204);
+  assert.equal((await visit('/api/admins',admin,{action:'revoke',id})).status,204);
+  assert.equal((await visit('/api/admins',admin,{action:'delegate',id})).status,204);
+  const delegated=await (await visit('/api/session',member)).json();
+  assert.ok(delegated.canRevoke && !delegated.admin);
+  assert.equal((await visit('/api/admins',member,{action:'revoke',id:ownerId})).status,400);
+  assert.equal((await visit('/api/admins',member,promote)).status,403);
+  assert.equal((await visit('/api/admins',member,removeAdmin)).status,204);
+  assert.equal((await visit('/api/admins',admin,{action:'undelegate',id})).status,204);
+  assert.equal((await visit('/api/admins',member,removeAdmin)).status,403);
+  assert.equal((await visit('/api/access',member)).status,403);
+  assert.equal((await visit('/api/projects',member,project)).status,204);
   assert.equal((await visit('/api/access',admin,{action:'revoke',role:'researcher',id})).status,204);
   assert.equal((await visit('/api/projects',member,project)).status,403);
   assert.equal((await visit('/logout',member,{})).status,303);

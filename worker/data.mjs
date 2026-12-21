@@ -1,4 +1,9 @@
+import { listChanges, saveTitle, titleChange, titleList } from '../titles.mjs';
+import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers, permits } from '../admins.mjs';
+
 const queries = {
+  admins: listAdmins,
+  titles: listChanges,
   roster: 'SELECT * FROM employees ORDER BY character COLLATE NOCASE, id',
   projects: 'SELECT * FROM projects ORDER BY id DESC',
   access: 'SELECT discord_id AS id, role FROM role_grants ORDER BY discord_id,role'
@@ -54,12 +59,9 @@ async function change(db, page, data, titles, adminId) {
 export async function api(request, env, page, session, titles) {
   const {DB:db, ROSTER_ADMIN_ID:adminId} = env;
   const user = JSON.parse(session.profile);
-  const admin = user.id === adminId;
+  const owner = user.id === adminId;
   const empty = status => new Response(null,{status});
-  if (page === 'session' && request.method === 'GET')
-    return Response.json({user,admin,remaining:session.expires-Date.now()});
-  if (!Object.hasOwn(queries,page)) return empty(404);
-  if (page === 'access' && !admin) return empty(403);
+  if (page !== 'session' && !Object.hasOwn(queries,page)) return empty(404);
   let data;
   if (request.method === 'POST') {
     if (request.headers.get('content-type') !== 'application/json') return empty(415);
@@ -75,12 +77,43 @@ export async function api(request, env, page, session, titles) {
     }
     try { data = JSON.parse(body + decoder.decode()); } catch { return empty(400); }
   } else if (request.method !== 'GET') return empty(405);
+  const rights = adminRights(owner,owner ? null : await db.prepare(checkAdmin).bind(user.id).first());
+  const {admin,canRevoke} = rights;
+  if (page === 'session') return request.method === 'GET'
+    ? Response.json({user,...rights,remaining:session.expires-Date.now()}) : empty(405);
+  if (page === 'admins') {
+    if (!admin && !canRevoke) return empty(403);
+    if (request.method === 'POST' && !permits(rights,data?.action)) return empty(403);
+    if (request.method === 'GET') {
+      const list = async sql => (await db.prepare(sql).all()).results.filter(row=>row.id!==adminId);
+      return Response.json({rows:await list(listAdmins),revokers:owner ? await list(listRevokers) : undefined});
+    }
+  }
+  if (['access','titles'].includes(page) && !admin) return empty(403);
+  if (['access','admins'].includes(page) && request.method === 'POST' && data?.id === adminId)
+    return empty(400);
+  if (page === 'admins' && request.method === 'POST') {
+    const sql = adminChange(data,adminId);
+    if (!sql) return empty(400);
+    const result = await db.prepare(sql).bind(data.id).run();
+    return empty(result.meta.changes ? 204 : 409);
+  }
   const roles = admin ? [] : (await db.prepare('SELECT role FROM role_grants WHERE discord_id=?')
     .bind(user.id).all()).results.map(row => row.role);
   const canAdd = admin || roles.includes(page === 'projects' ? 'researcher' : 'roster_add');
   const canEdit = admin || (page === 'roster' && roles.includes('roster_editor'));
+  if (page === 'titles' || (page === 'roster' && (canAdd || canEdit))) {
+    titles = titleList(titles,(await db.prepare(listChanges).all()).results);
+  }
+  if (page === 'titles') {
+    if (request.method === 'GET') return Response.json({rows:titles});
+    const {status,values} = titleChange(data,titles);
+    if (values) await db.prepare(saveTitle).bind(...values).run();
+    return empty(status);
+  }
   if (request.method === 'GET') {
-    const rows = (await db.prepare(queries[page]).all()).results;
+    const results = (await db.prepare(queries[page]).all()).results;
+    const rows = ['access','admins'].includes(page) ? results.filter(row => row.id !== adminId) : results;
     return Response.json({rows,canAdd,canEdit,titles:page === 'roster' && (canAdd || canEdit) ? titles : undefined});
   }
   if (!(data?.action === 'add' ? canAdd : canEdit)) return empty(403);

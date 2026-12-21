@@ -24,6 +24,8 @@ function page(t, hash = '#home') {
   const data = {
     session: { user: { id: '42', name: 'Alex', username: 'alex' }, remaining: 5000, admin: true },
     access: { rows: [] },
+    admins: { rows: [] },
+    titles: { rows: ['Boss'] },
     roster: { rows: [employee], titles: ['Lead'], canAdd: true, canEdit: true },
     projects: { rows: [project], canAdd: true, canEdit: true }
   };
@@ -98,7 +100,7 @@ test('page restore closes dialogs and rejects a different account', async t => {
 
 for (const [key, hash, selector, error] of [
   ['session', '#home', 'body', /verify your session/],
-  ['access', '#home', '#access-status', /load access/],
+  ['access', '#admin', '#access-status', /load access/],
   ['roster', '#roster', '#notice', /load the roster/],
   ['projects', '#projects', '#project-status', /load projects/]
 ]) {
@@ -112,8 +114,96 @@ for (const [key, hash, selector, error] of [
   });
 }
 
+test('owner confirms granting and removing additional administrators', async t => {
+  const p=page(t,'#admin');
+  const id='123456789012345678';
+  p.data.session.owner=true;
+  await p.start();
+  assert.equal(p.$('#admins').hidden,false);
+  assert.equal(p.$('#owner-badge').hidden,false);
+  assert.equal(p.$('#owner-status').hidden,false);
+  await p.click('#admins summary');
+  p.fill('#admin-form',{id});
+  p.confirmed=false;
+  await p.click('#admin-form button');
+  assert.equal(p.posts.length,0);
+  p.confirmed=true;
+  p.data.admins.rows=[{id}];
+  await p.click('#admin-form button');
+  assert.deepEqual(p.posts.pop(),['/api/admins',{action:'grant',id}]);
+  p.data.admins.rows=[];
+  await p.click('#admin-list button');
+  assert.deepEqual(p.posts.pop(),['/api/admins',{action:'revoke',id}]);
+  p.fill('#delegate-form',{id});
+  p.data.admins.revokers=[{id}];
+  await p.click('#delegate-form button');
+  assert.deepEqual(p.posts.pop(),['/api/admins',{action:'delegate',id}]);
+  await p.click('#revokers button');
+  assert.deepEqual(p.posts.pop(),['/api/admins',{action:'undelegate',id}]);
+  assert.equal(p.$('#admin-list').childElementCount,0);
+});
+
+test('admin manages titles and cancels removal', async t => {
+  const p = page(t,'#admin');
+  await p.start();
+  assert.equal(p.$('#admin').hidden,false);
+  assert.equal(p.$('#admins').hidden,false);
+  assert.ok(p.$('#delegation').hidden);
+  p.data.admins.rows=[{id:'333333333333333333'}];
+  await p.click('#admins summary');
+  assert.equal(p.$('#admin-form').hidden,false);
+  assert.equal(p.$('#admin-list button'),null);
+  assert.ok(p.$('#owner-badge').hidden);
+  assert.equal(p.$('#admin-link').getAttribute('aria-current'),'page');
+  p.fill('#title-form',{title:' Lead '});
+  p.data.titles.rows.push('Lead');
+  await p.click('#title-form button');
+  assert.deepEqual(p.posts.pop(),['/api/titles',{action:'add',title:'Lead'}]);
+  assert.equal(p.all('#title-list li').length,2);
+  p.confirmed=false;
+  await p.click('#title-list button');
+  assert.equal(p.posts.length,0);
+  p.confirmed=true;
+  await p.click('#title-list button');
+  assert.deepEqual(p.posts.pop(),['/api/titles',{action:'remove',title:'Boss'}]);
+});
+
+test('empty title list disables new hires but preserves editing', async t => {
+  const p=page(t,'#roster');
+  p.data.roster.titles=[];
+  await p.start();
+  assert.ok(p.$('#add').disabled);
+  assert.match(p.$('#notice').textContent,/admin must add a title/);
+  await p.click('td button');
+  assert.equal(p.$('#editor select').value,'Lead');
+});
+
+test('delegated member can remove admins without admin controls', async t => {
+  const p=page(t,'#admin');
+  const id='333333333333333333';
+  p.data.session.admin=false;
+  p.data.session.canRevoke=true;
+  p.data.admins.rows=[{id}];
+  const opened=once(p.$('#admins'),'toggle');
+  await p.start();
+  await opened;
+  await settle();
+  assert.ok(p.$('#admin-form').hidden && p.$('#delegation').hidden);
+  assert.ok(p.$('#access').hidden && p.$('.title-panel').hidden);
+  await p.click('#admin-list button');
+  assert.deepEqual(p.posts.pop(),['/api/admins',{action:'revoke',id}]);
+});
+
+test('direct admin link stays hidden from members', async t => {
+  const p=page(t,'#admin');
+  p.data.session.admin=false;
+  await p.start();
+  assert.ok(p.$('#admin-link').hidden && p.$('#admin').hidden);
+  assert.equal(p.$('#home').hidden,false);
+});
+
 test('admin validates, grants multiple permissions and confirms individual revocation', async t => {
-  const p = page(t);
+  const p = page(t,'#admin');
   const { $, click } = p;
   await p.start();
   await click('#access summary');
@@ -295,7 +385,7 @@ test('failed removal keeps employees visible', async t => {
 });
 
 test('failed grants retain selections and expired grants redirect', async t => {
-  const p = page(t);
+  const p = page(t,'#admin');
   await p.start();
   await p.click('#access summary');
   p.fill('#grant', { id: '123456789012345678' });

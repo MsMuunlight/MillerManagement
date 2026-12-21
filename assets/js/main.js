@@ -3,6 +3,7 @@
 const message = document.querySelector("#status");
 let expiry;
 let activeUser;
+let canRevokeAdmins = false;
 function signIn() {
   document.body.hidden = true;
   closeDialogs();
@@ -14,8 +15,19 @@ async function showSession() {
     const response = await fetch("/api/session");
     if (response.status === 401) return signIn();
     if (!response.ok) throw Error();
-    const { user, remaining, admin } = await response.json();
+    const { user, remaining, admin, owner, canRevoke } = await response.json();
+    const previous = canRevokeAdmins;
+    canRevokeAdmins = Boolean(owner || canRevoke);
+    el("#admins").hidden = !admin && !canRevokeAdmins;
+    el("#delegation").hidden = !owner;
+    el("#admin-form").hidden = !admin;
+    el(".title-panel").hidden = !admin;
+    el("#owner-badge").hidden = !owner;
+    el("#owner-status").hidden = !owner;
     el("#access").hidden = !admin;
+    el("#admin-link").hidden = !admin && !canRevokeAdmins;
+    if (el("#admin-link").hidden && !el("#admin").hidden) render();
+    if (previous !== canRevokeAdmins && el("#admins").open) manageAdmins();
     if (!user || (activeUser && activeUser !== user.id)) return signIn();
     activeUser = user.id;
     clearTimeout(expiry);
@@ -33,6 +45,129 @@ async function showSession() {
 }
 
 const el = selector => document.querySelector(selector);
+const adminForm = el("#admin-form");
+async function manageAdmins(change) {
+  const status = el("#admin-status");
+  const panel = el("#admins");
+  const list = el("#admin-list");
+  panel.inert = true;
+  try {
+    let feedback = "";
+    if (change) {
+      const result = await fetch("/api/admins", {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(change)
+      });
+      if (result.status === 401) return signIn();
+      if (result.status === 400) {
+        status.textContent = "Enter a valid Discord user ID other than the owner’s.";
+        return;
+      }
+      if (result.status === 403) {
+        status.textContent = "You no longer have permission for this action. Refresh the page.";
+        return;
+      }
+      if (result.status === 409) feedback = "No change needed.";
+      else if (!result.ok) throw Error();
+      else feedback = {grant:"Administrator added.",revoke:"Administrator removed.",
+        delegate:"Admin removal allowed.",undelegate:"Admin removal permission revoked."}[change.action];
+      if (change.action === "grant") adminForm.reset();
+      if (change.action === "delegate") el("#delegate-form").reset();
+    }
+    const response = await fetch("/api/admins");
+    if (response.status === 401) return signIn();
+    if (!response.ok) throw Error();
+    const {rows,revokers=[]} = await response.json();
+    list.replaceChildren();
+    status.textContent = feedback || (rows.length ? "Additional administrators" : "No additional administrators.");
+    for (const {id} of rows) {
+      const item = document.createElement("li");
+      item.textContent = id;
+      list.append(item);
+      if (!canRevokeAdmins) continue;
+      const remove = document.createElement("button");
+      remove.textContent = "Remove";
+      remove.onclick = () => {
+        if (confirm("Remove admin access for " + id + "? Individual permissions will remain."))
+          manageAdmins({action:"revoke",id});
+      };
+      item.append(remove);
+    }
+    el("#revokers").replaceChildren();
+    for (const {id} of revokers) {
+      const item = document.createElement("li");
+      item.textContent = id;
+      const button = document.createElement("button");
+      button.textContent = "Revoke permission";
+      button.onclick = () => {
+        if (confirm("Stop " + id + " from removing admins?")) manageAdmins({action:"undelegate",id});
+      };
+      item.append(button);
+      el("#revokers").append(item);
+    }
+  } catch { status.textContent = "Could not verify administrators. Reopen this panel to refresh."; }
+  finally { panel.inert = false; }
+}
+el("#admins").ontoggle = () => { if (el("#admins").open) manageAdmins(); };
+el("#delegate-form").onsubmit = event => {
+  event.preventDefault();
+  const id = event.target.elements.namedItem("id").value;
+  if (confirm("Allow " + id + " to remove any administrator except the Super Admin?"))
+    manageAdmins({action:"delegate",id});
+};
+adminForm.onsubmit = event => {
+  event.preventDefault();
+  const id = adminForm.elements.namedItem("id").value;
+  if (confirm("Grant administrator access to Discord ID " + id + "? Verify the ID before continuing."))
+    manageAdmins({action:"grant",id});
+};
+const titleForm = el("#title-form");
+async function manageTitles(change) {
+  const status = el("#title-status");
+  const list = el("#title-list");
+  const version = revision;
+  const panel = el(".title-panel");
+  panel.inert = true;
+  try {
+    if (change) {
+      const result = await fetch("/api/titles", {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(change)
+      });
+      if (result.status === 401) return signIn();
+      if (result.status === 409 || result.status === 400) {
+        status.textContent = result.status === 409 ? "That title already exists." : "Enter a title of 1–100 characters.";
+        return;
+      }
+      if (!result.ok && result.status !== 404) throw Error();
+      if (change.action === "add") titleForm.reset();
+    }
+    const response = await fetch("/api/titles");
+    if (response.status === 401) return signIn();
+    if (!response.ok) throw Error();
+    const {rows} = await response.json();
+    if (version !== revision) return;
+    list.replaceChildren();
+    status.textContent = rows.length ? rows.length + (rows.length === 1 ? " title" : " titles") :
+      "Add a title before adding employees.";
+    for (const title of rows) {
+      const item = document.createElement("li");
+      item.textContent = title;
+      const remove = document.createElement("button");
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove " + title);
+      remove.onclick = () => {
+        if (confirm("Remove “" + title + "” from the roster dropdown? Existing employees keep this title."))
+          manageTitles({action:"remove",title});
+      };
+      item.append(remove);
+      list.append(item);
+    }
+  } catch { status.textContent = "Could not refresh titles. Reopen Admin to check the list."; }
+  finally { panel.inert = false; }
+}
+titleForm.onsubmit = event => {
+  event.preventDefault();
+  manageTitles({action:"add",title:titleForm.elements.namedItem("title").value.trim()});
+};
 async function manageAccess(change) {
   const status = el("#access-status");
   const list = el("#grants");
@@ -43,7 +178,7 @@ async function manageAccess(change) {
       });
       if (result.status === 401) return signIn();
       if (result.status === 400) {
-        status.textContent = "Enter a valid Discord user ID other than your admin ID.";
+        status.textContent = "Enter a valid Discord user ID. Super Admin permissions cannot be changed.";
         return;
       }
       if (!result.ok) throw Error();
@@ -233,7 +368,8 @@ async function showProjects(version) {
 
 async function render() {
   const version = ++revision;
-  const page = ["#roster", "#projects"].includes(location.hash) ? location.hash : "#home";
+  const page = location.hash === "#admin" && !el("#admin-link").hidden ? "#admin" :
+    ["#roster", "#projects"].includes(location.hash) ? location.hash : "#home";
   for (const section of document.querySelectorAll("main section"))
     section.hidden = "#" + section.id !== page;
   for (const link of document.querySelectorAll("nav a"))
@@ -243,6 +379,11 @@ async function render() {
   el("#archive").hidden = el("#new-project").hidden = true;
   el("tbody").replaceChildren();
   el("table").hidden = el("#add").hidden = true;
+  if (page === "#admin") {
+    if (!el(".title-panel").hidden) return manageTitles();
+    el("#admins").open = true;
+    return;
+  }
   if (page === "#projects") return showProjects(version);
   if (page !== "#roster") return;
   const notice = el("#notice");
@@ -256,9 +397,12 @@ async function render() {
     if (version !== revision) return;
     titleOptions = titles ?? [];
     el("#add").hidden = !canAdd;
+    el("#add").disabled = !titleOptions.length;
     el("#actions").hidden = !canEdit;
     notice.textContent = rows.length ? rows.length + (rows.length === 1 ? " employee" : " employees") :
       "No employees have been added yet.";
+    if (canAdd && titles?.length === 0)
+      notice.textContent = (rows.length ? notice.textContent + ". " : "") + "An admin must add a title before new employees can be added.";
     el("table").hidden = !rows.length;
     for (const row of rows) {
       const tr = el("tbody").insertRow();
