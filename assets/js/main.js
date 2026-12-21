@@ -223,11 +223,12 @@ let selection;
 let titleOptions = [];
 let revision = 0;
 
-function edit(row) {
+function edit(row, discord = "") {
   selection = row;
   el("#heading").textContent = row ? "Edit employee" : "Add employee";
   el("#problem").textContent = "";
   for (const field of editor.querySelectorAll("input")) field.value = row?.[field.name] ?? "";
+  if (!row) editor.elements.namedItem("discord").value = discord;
   const select = editor.elements.namedItem("title");
   select.replaceChildren(new Option("Select a title", ""));
   for (const title of titleOptions) select.add(new Option(title, title));
@@ -244,6 +245,10 @@ async function save(change) {
   if (response.status === 401) return signIn();
   if (!response.ok) throw Error(response.status === 400 ? "Complete all three fields." :
     "Could not save. Refresh the roster and check your sign-in.");
+  if (!el("#signins").hidden && change.action === "add") {
+    el("#signin-status").textContent = change.character.trim() + " added to the roster.";
+    return;
+  }
   await render();
 }
 
@@ -368,6 +373,31 @@ async function showProjects(version) {
   } catch { status.textContent = "Could not load projects. Please refresh."; }
 }
 
+async function addFromSignIns(username, version) {
+  const status = el("#signin-status");
+  const table = el("#signins table");
+  table.inert = true;
+  try {
+    const response = await fetch("/api/roster");
+    if (response.status === 401) return signIn();
+    if (!response.ok) throw Error();
+    const {canAdd, titles} = await response.json();
+    if (version !== revision) return;
+    if (!canAdd) {
+      status.textContent = "You don’t have permission to add employees.";
+      return;
+    }
+    if (!titles?.length) {
+      status.textContent = "Add a roster title on the Admin tab before adding employees.";
+      return;
+    }
+    titleOptions = titles;
+    edit(null, username);
+  } catch {
+    if (version === revision) status.textContent = "Could not load the roster. Please try again.";
+  } finally { table.inert = false; }
+}
+
 async function showSignIns(version) {
   const status = el("#signin-status");
   status.textContent = "Loading sign-ins…";
@@ -389,6 +419,11 @@ async function showSignIns(version) {
       const tr = el("#signins tbody").insertRow();
       for (const value of [row.name,"@" + row.username,row.id])
         tr.insertCell().textContent = value;
+      const add = document.createElement("button");
+      add.textContent = "Add to roster";
+      add.setAttribute("aria-label", "Add to roster: @" + row.username);
+      add.onclick = () => addFromSignIns(row.username, version);
+      tr.insertCell().append(add);
     }
     el("#signins table").hidden = !rows.length;
   } catch {

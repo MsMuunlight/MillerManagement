@@ -148,6 +148,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 body:not(.login) main { align-self: start; margin-top: 5vh; }
 #roster, #projects, #signins { text-align: left; }
 #signins td:nth-child(3) { white-space: nowrap; user-select: all; font-variant-numeric: tabular-nums; }
+#signins td button { background: var(--red); color: white; border-radius: .5rem; white-space: nowrap; }
 #signins h2 { font-size: clamp(2rem, 6vw, 3.5rem); }
 header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
 h2, h3 { font: normal 3.5rem Georgia, serif; margin: .5rem 0; }

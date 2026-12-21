@@ -201,7 +201,7 @@ test('sign-ins show Discord details as text and clear when admin rights are lost
   p.data.signins={rows:[{id:'123456789012345678',name:'<b>River</b>',username:'river'}]};
   await p.start();
   assert.equal(p.$('#signins-link').hidden,false);
-  assert.deepEqual(p.all('#signins td').map(cell=>cell.textContent),['<b>River</b>','@river','123456789012345678']);
+  assert.deepEqual(p.all('#signins td').map(cell=>cell.textContent),['<b>River</b>','@river','123456789012345678','Add to roster']);
   p.data.session.admin=false;
   p.data.session.canRevoke=true;
   await p.events.focus();
@@ -209,6 +209,23 @@ test('sign-ins show Discord details as text and clear when admin rights are lost
   assert.equal(p.$('#signins tbody').childElementCount,0);
   await p.go('#signins');
   assert.equal(p.$('#projects').hidden,false);
+});
+
+test('add from signed-in users prefills Discord and saves only after confirmation',async t=>{
+  const p=page(t,'#signins');
+  p.data.signins={rows:[{id:'123456789012345678',name:'River',username:'river'}]};
+  await p.start();
+  await p.click('#signins td button');
+  assert.equal(p.$('#editor [name=discord]').value,'river');
+  assert.equal(p.$('#editor [name=character]').value,'');
+  await p.click('#cancel');
+  assert.equal(p.posts.length,0);
+  await p.click('#signins td button');
+  p.fill('#editor',{character:'Riley',title:'Lead'});
+  await p.click('#editor button:last-child');
+  assert.deepEqual(p.posts.pop(),['/api/roster',{character:'Riley',discord:'river',title:'Lead',action:'add'}]);
+  assert.match(p.$('#signin-status').textContent,/Riley added/);
+  assert.equal(p.$('#signins').hidden,false);
 });
 
 test('direct admin link stays hidden from members', async t => {
