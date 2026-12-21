@@ -89,9 +89,18 @@ async function route(request,env,resources) {
     if (path.startsWith('/api/')) return api(request,env,path.slice(5),session,resources.titles);
   }
   if (!read || !assets.has(path)) return empty(404);
-  // Only fetch known public files. Never forward browser cookies or query strings.
+  // Use the version from the published HTML, never forward arbitrary query strings.
   const file = path === '/' ? 'index.html' : path.slice(1);
-  const response = await resources.fetch(new URL(file,env.PAGES_BASE).href,{redirect:'manual'});
+  const upstream = new URL(file,env.PAGES_BASE);
+  const version = searchParams.get('v');
+  if ((path === '/assets/js/main.js' || path === '/assets/css/styles.css') &&
+      /^[a-f0-9]{16}$/.test(version ?? '')) {
+    upstream.searchParams.set('v',version);
+  } else if (path === '/' || path === '/assets/js/main.js' || path === '/assets/css/styles.css') {
+    // Refresh the initial switch to versioned assets, including old open pages.
+    upstream.searchParams.set('release','e184872');
+  }
+  const response = await resources.fetch(upstream.href,{redirect:'manual'});
   if (!response.ok) return empty(502);
   return new Response(response.body,{headers:{'Content-Type':assets.get(path)+'; charset=utf-8'}});
 }

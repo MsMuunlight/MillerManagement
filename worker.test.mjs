@@ -20,7 +20,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
     assert.equal(options.redirect,'manual');
     if(url.endsWith('/token')) return Response.json({access_token:'fake'});
     if(url.endsWith('/@me')) return Response.json({id,username:'tester',global_name:displayName});
-    assert.equal(url,env.PAGES_BASE+'index.html');
+    assert.equal(url,env.PAGES_BASE+'index.html?release=e184872');
     assert.equal(options.headers,undefined);
     return new Response('frontend');
   }};
@@ -41,6 +41,16 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/roster')).status,401);
   assert.equal((await visit('/auth/discord/callback?code=test')).headers.get('location'),'/?error=login');
   const admin=await login();
+  const versioned = '/assets/js/main.js?v=1234567890abcdef';
+  assert.equal((await visit(versioned)).status,401);
+  const captured=[];
+  for (const path of [versioned+'&other=ignored','/assets/css/styles.css?v=bad']) {
+    const result=await handle(new Request(site+path,{headers:{cookie:admin}}),env,{
+      ...resources,fetch:async url=>{captured.push(url);return new Response('asset');}
+    });
+    assert.equal(result.status,200);
+  }
+  assert.deepEqual(captured,[env.PAGES_BASE+versioned.slice(1),env.PAGES_BASE+'assets/css/styles.css?release=e184872']);
   const home = await visit('/',admin);
   assert.equal(home.headers.get('referrer-policy'),'same-origin');
   assert.equal(await home.text(),'frontend');
