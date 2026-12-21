@@ -26,6 +26,8 @@ async function showSession() {
     el("#owner-status").hidden = !owner;
     el("#access").hidden = !admin;
     el("#admin-link").hidden = !admin && !canRevokeAdmins;
+    el("#signins-link").hidden = !admin;
+    if (!admin && !el("#signins").hidden) render();
     if (el("#admin-link").hidden && !el("#admin").hidden) render();
     if (previous !== canRevokeAdmins && el("#admins").open) manageAdmins();
     if (!user || (activeUser && activeUser !== user.id)) return signIn();
@@ -366,10 +368,40 @@ async function showProjects(version) {
   } catch { status.textContent = "Could not load projects. Please refresh."; }
 }
 
+async function showSignIns(version) {
+  const status = el("#signin-status");
+  status.textContent = "Loading sign-ins…";
+  try {
+    const response = await fetch("/api/signins");
+    if (version !== revision) return;
+    if (response.status === 401) return signIn();
+    if (response.status === 403) {
+      el("#signins-link").hidden = true;
+      return render();
+    }
+    if (!response.ok) throw Error();
+    const {rows} = await response.json();
+    if (version !== revision) return;
+    status.textContent = rows.length
+      ? rows.length + (rows.length === 1 ? " account" : " accounts")
+      : "No sign-ins recorded yet.";
+    for (const row of rows) {
+      const tr = el("#signins tbody").insertRow();
+      for (const value of [row.name,"@" + row.username,row.id])
+        tr.insertCell().textContent = value;
+    }
+    el("#signins table").hidden = !rows.length;
+  } catch {
+    if (version === revision) status.textContent = "Could not load sign-ins. Select Refresh to retry.";
+  }
+}
+el("#refresh-signins").onclick = () => render();
+
 async function render() {
   const version = ++revision;
-  const page = location.hash === "#admin" && !el("#admin-link").hidden ? "#admin" :
-    ["#roster", "#projects"].includes(location.hash) ? location.hash : "#home";
+  const page = location.hash === "#signins" && !el("#signins-link").hidden ? "#signins" :
+    location.hash === "#admin" && !el("#admin-link").hidden ? "#admin" :
+    location.hash === "#roster" ? "#roster" : "#projects";
   for (const section of document.querySelectorAll("main section"))
     section.hidden = "#" + section.id !== page;
   for (const link of document.querySelectorAll("nav a"))
@@ -377,8 +409,11 @@ async function render() {
   el("#ongoing").replaceChildren();
   el("#completed").replaceChildren();
   el("#archive").hidden = el("#new-project").hidden = true;
-  el("tbody").replaceChildren();
-  el("table").hidden = el("#add").hidden = true;
+  el("#roster tbody").replaceChildren();
+  el("#roster table").hidden = el("#add").hidden = true;
+  el("#signins tbody").replaceChildren();
+  el("#signins table").hidden = true;
+  if (page === "#signins") return showSignIns(version);
   if (page === "#admin") {
     if (!el(".title-panel").hidden) return manageTitles();
     el("#admins").open = true;
@@ -403,9 +438,9 @@ async function render() {
       "No employees have been added yet.";
     if (canAdd && titles?.length === 0)
       notice.textContent = (rows.length ? notice.textContent + ". " : "") + "An admin must add a title before new employees can be added.";
-    el("table").hidden = !rows.length;
+    el("#roster table").hidden = !rows.length;
     for (const row of rows) {
-      const tr = el("tbody").insertRow();
+      const tr = el("#roster tbody").insertRow();
       for (const value of [row.character, row.discord, row.title]) tr.insertCell().textContent = value;
       if (!canEdit) continue;
       const cell = tr.insertCell();
@@ -424,6 +459,12 @@ async function render() {
     }
   } catch { notice.textContent = "Could not load the roster. Please refresh."; }
 }
+document.addEventListener("click", event => {
+  if (!el("#account").contains(event.target)) el("#account").open = false;
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") el("#account").open = false;
+});
 window.addEventListener("hashchange", () => { closeDialogs(); render(); window.scrollTo(0, 0); });
 window.addEventListener("pagehide", () => { document.body.hidden = true; closeDialogs(); });
 window.addEventListener("pageshow", showSession);

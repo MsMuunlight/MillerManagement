@@ -9,29 +9,29 @@
   </head>
   <body hidden>
     <header class="topbar">
-      <a class="brand" href="#home">
+      <a class="brand" href="#projects">
         <img src="/assets/images/miller-icon.svg" alt="Miller" width="48" height="48">
         Miller Management
       </a>
       <nav aria-label="Main">
-        <a href="#home">Home</a>
-        <a href="#roster">Roster</a>
         <a href="#projects">Projects</a>
+        <a href="#roster">Roster</a>
+        <a hidden id="signins-link" href="#signins">Signed-in Users</a>
         <a hidden id="admin-link" href="#admin">Admin</a>
       </nav>
       <form id="sign-out" method="post" action="/logout">
+        <details id="account">
+          <summary>Account</summary>
+          <div>
+            <span id="status"></span>
+            <small id="identity"></small>
+            <strong hidden id="owner-badge">Super Admin</strong>
+          </div>
+        </details>
         <button>Sign out</button>
       </form>
     </header>
     <main>
-      <section id="home">
-      <img class="crest" src="/assets/images/miller-icon.svg" width="96" height="96" alt="">
-      <h1>Miller</h1>
-      <div class="label">Management</div>
-      <p id="status" role="status">Checking your session…</p>
-      <small id="identity"></small>
-      <strong hidden id="owner-badge">Super Admin</strong>
-      </section>
       <section hidden id="admin">
       <div class="label">Miller Management</div>
       <h2>Admin</h2>
@@ -48,7 +48,7 @@
       </div>
       <details hidden id="access">
         <summary>Manage access</summary>
-        <p>Enter the Discord ID from their Home tab. Select any combination. Existing permissions stay in place.</p>
+        <p>Enter their Discord ID from Signed-in Users. Select any combination. Existing permissions stay in place.</p>
         <form id="grant">
           <label>Discord user ID<input name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20"></label>
           <label><input type="checkbox" name="permission" value="researcher"> Add projects</label>
@@ -105,6 +105,20 @@
           <summary>Completed projects</summary>
           <div id="completed"></div>
         </details>
+      </section>
+      <section hidden id="signins">
+        <div class="label">Miller Management</div>
+        <header>
+          <h2>Signed-in users</h2>
+          <button id="refresh-signins">Refresh</button>
+        </header>
+        <p id="signin-status" role="status"></p>
+        <div class="scroll">
+          <table hidden aria-label="Discord accounts by display name">
+            <thead><tr><th>Display name</th><th>Discord username</th><th>Discord ID</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </section>
     </main>
     <dialog aria-labelledby="heading">
