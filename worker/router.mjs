@@ -1,4 +1,5 @@
 import { api } from './data.mjs';
+import { recordSignIn } from '../signins.mjs';
 
 const assets = new Map([
   ['/assets/css/styles.css','text/css'],
@@ -60,12 +61,13 @@ async function route(request,env,resources) {
       const secret = nonce();
       const now = Date.now();
       await db.batch([
+        db.prepare(recordSignIn).bind(id,global_name || username,username),
         db.prepare('DELETE FROM web_sessions WHERE expires <= ?').bind(now),
         db.prepare('DELETE FROM web_sessions WHERE digest=?').bind(key ? await digest(key) : ''),
         db.prepare('INSERT INTO web_sessions(digest,profile,expires) VALUES (?,?,?)')
           .bind(await digest(secret),JSON.stringify({id,username,name:global_name || username}),now+28800000)
       ]);
-      return redirect('/',clear,cookie('miller',secret,28800));
+      return redirect('/#projects',clear,cookie('miller',secret,28800));
     } catch { return redirect('/?error=login',clear); }
   }
   if (!read && path === '/logout') {

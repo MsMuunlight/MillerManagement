@@ -1,7 +1,9 @@
+import { listSignIns } from '../signins.mjs';
 import { listChanges, saveTitle, titleChange, titleList } from '../titles.mjs';
 import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers, permits } from '../admins.mjs';
 
 const queries = {
+  signins: listSignIns,
   admins: listAdmins,
   titles: listChanges,
   roster: 'SELECT * FROM employees ORDER BY character COLLATE NOCASE, id',
@@ -79,6 +81,11 @@ export async function api(request, env, page, session, titles) {
   } else if (request.method !== 'GET') return empty(405);
   const rights = adminRights(owner,owner ? null : await db.prepare(checkAdmin).bind(user.id).first());
   const {admin,canRevoke} = rights;
+  if (page === 'signins') {
+    if (!admin) return empty(403);
+    if (request.method !== 'GET') return empty(405);
+    return Response.json({rows:(await db.prepare(listSignIns).all()).results});
+  }
   if (page === 'session') return request.method === 'GET'
     ? Response.json({user,...rights,remaining:session.expires-Date.now()}) : empty(405);
   if (page === 'admins') {

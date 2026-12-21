@@ -87,7 +87,7 @@ test('Discord login, callback validation and logout', async t => {
   const callback = '/auth/discord/callback?state=' + params.get('state');
   assert.equal((await visit(callback)).location,'/?error=expired');
   const signed = await visit(callback+'&code=test',login.cookie);
-  assert.equal(signed.location,'/');
+  assert.equal(signed.location,'/#projects');
   assert.match((await visit('/',signed.cookie)).body,/Roster/);
   assert.equal((await visit('/assets/js/main.js',signed.cookie)).status,200);
   assert.notEqual(signed.cookie,login.cookie);
@@ -108,6 +108,11 @@ test('Discord login, callback validation and logout', async t => {
   const second = await visit('/auth/discord');
   const next = await visit('/auth/discord/callback?code=test&state='+new URL(second.location).searchParams.get('state'),second.cookie);
   assert.equal((await post(add,next.cookie)).status,403);
+  const directory=JSON.parse((await visit('/api/signins',signed.cookie)).body).rows;
+  assert.equal(directory.length,2);
+  assert.equal(directory.find(row=>row.id===account).name,'tester');
+  assert.equal((await visit('/api/signins',next.cookie)).status,403);
+  assert.equal((await visit('/api/signins')).status,401);
   const project = {action:'add',title:'Workshop',description:'Repair',materials:'Wood\nNails'};
   const update = (change, cookie=signed.cookie) => visit('/api/projects',cookie,'POST',undefined,change);
   const projects = async () => JSON.parse((await visit('/api/projects',next.cookie)).body);

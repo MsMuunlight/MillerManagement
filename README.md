@@ -33,6 +33,8 @@ Run `npm ci` once to install test dependencies. Run `npm test` for offline page 
 
 ### Access
 
+The Signed-in Users tab is available only to administrators and the Super Admin. The directory stores Discord ID, display name and username. Repeat logins update the row only when a name changes. Signing out does not delete this record. No previous sessions are imported. Apply d1/signins.sql before deploying the Worker. The local server initializes the table automatically.
+
 All administrators can add administrators under Admin → Manage administrators. Only the Super Admin configured by ROSTER_ADMIN_ID can grant or withdraw permission to remove administrators. That permission works independently of admin status and remains until explicitly withdrawn. The Super Admin cannot be removed. Removing admin access preserves individual permissions. Apply both d1/admins.sql and d1/titles.sql before updating the live Worker. Local SQLite initializes these tables automatically.
 
 The account configured in ROSTER_ADMIN_ID can open Admin → Manage access to grant or revoke permissions by numeric Discord user ID. Verify the ID with the person before assigning access. Changes apply on the next request. Reopen the tab to refresh its controls.
@@ -46,13 +48,13 @@ The Projects tab lists ongoing projects newest first. The roster administrator c
 
 Use Admin → Roster titles to add or remove dropdown options. The database stores changes to the defaults in `roster-titles.txt`. Removing a title preserves existing assignments but prevents new ones. Titles do not grant permissions. Apply `d1/titles.sql` before deploying this Worker version. The local server creates this table automatically.
 
-The server requires Discord sign-in for Home, Roster, the application script and all API requests. Any signed-in Discord account can read the roster. No Discord server membership check is performed.
+The server requires Discord sign-in for Projects, Roster, the application script and all API requests. Any signed-in Discord account can read the roster. No Discord server membership check is performed.
 
-To configure the administrator, sign in and copy your numeric Discord ID from Home. Add `ROSTER_ADMIN_ID=your_numeric_id` to .env and restart with `npm start`. Existing role grants persist independently of this setting.
+To configure the administrator, sign in and copy your numeric Discord ID from Account. Add `ROSTER_ADMIN_ID=your_numeric_id` to .env and restart with `npm start`. Existing role grants persist independently of this setting.
 
 SQLite stores records in data/roster.sqlite on this computer. Stop the server before copying this file for backup. The data folder is excluded from Git.
 
-- `index.html` contains the homepage.
+- `index.html` contains the signed-in interface.
 - `assets/css/styles.css` defines the site styles.
 - `assets/js/main.js` holds browser interactions.
 - `assets/images/` stores images.

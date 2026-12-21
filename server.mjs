@@ -70,6 +70,11 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
     }
     const owner = Boolean(session?.user && session.user.id === ROSTER_ADMIN_ID);
     const currentRights = () => roster.admins.rights(session.user.id,owner);
+    if (pathname === '/api/signins') {
+      if (!currentRights().admin) return send(403);
+      if (req.method !== 'GET') return send(405);
+      return send(200,JSON.stringify({rows:roster.signIns.list()}),'application/json');
+    }
     if (['/api/roster','/api/projects','/api/access','/api/titles','/api/admins'].includes(pathname)) {
       const {admin,canRevoke} = currentRights();
       if (pathname === '/api/admins' && !admin && !canRevoke) return send(403);
@@ -126,7 +131,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
       return send(200, JSON.stringify({user: session.user, ...currentRights(), remaining: session.until - Date.now()}), 'application/json');
     if (pathname === '/auth/discord') {
       if (!configured) return redirect('/?error=setup');
-      if (session?.user) return redirect('/');
+      if (session?.user) return redirect('/#projects');
       const state = randomBytes(32).toString('hex');
       replace({state}, 600);
       return redirect('https://discord.com/oauth2/authorize?' + new URLSearchParams({
@@ -154,8 +159,10 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
       if (!profile.ok) throw Error();
       const {id, username, global_name} = await profile.json();
       if (!id || !username) throw Error();
-      replace({user: {id, username, name: global_name || username}}, 28800);
-      return redirect('/');
+      const user = {id, username, name: global_name || username};
+      roster.signIns.record(user);
+      replace({user}, 28800);
+      return redirect('/#projects');
     } catch {
       return redirect('/?error=failed');
     }

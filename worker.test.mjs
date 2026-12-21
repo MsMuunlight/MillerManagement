@@ -3,21 +3,23 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getPlatformProxy } from 'wrangler';
 import { handle } from './worker/router.mjs';
+import { recordSignIn } from './signins.mjs';
 
 test('Worker with local D1: sign in, grants, projects, roster and logout',async t => {
   const proxy = await getPlatformProxy({persist:false, remoteBindings:false, envFiles:[]});
   t.after(() => proxy.dispose());
   const env = {DB:proxy.env.DB,DISCORD_CLIENT_ID:'123',DISCORD_CLIENT_SECRET:'fake',
     ROSTER_ADMIN_ID:'111111111111111111',PAGES_BASE:'https://example.org/MillerManagement/'};
-  for (const file of ['schema','sessions','titles','admins']) {
+  for (const file of ['schema','sessions','titles','admins','signins']) {
     const sql = readFileSync('d1/'+file+'.sql','utf8');
     for (const statement of sql.split(';').filter(s=>s.trim())) await env.DB.prepare(statement).run();
   }
   let id = env.ROSTER_ADMIN_ID;
+  let displayName = 'Original';
   const resources = {login:readFileSync('login.html','utf8'),titles:['Boss'],fetch:async (url,options) => {
     assert.equal(options.redirect,'manual');
     if(url.endsWith('/token')) return Response.json({access_token:'fake'});
-    if(url.endsWith('/@me')) return Response.json({id,username:'tester'});
+    if(url.endsWith('/@me')) return Response.json({id,username:'tester',global_name:displayName});
     assert.equal(url,env.PAGES_BASE+'index.html');
     assert.equal(options.headers,undefined);
     return new Response('frontend');
@@ -32,7 +34,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
     const state = new URL(start.headers.get('location')).searchParams.get('state');
     const cookie = start.headers.get('set-cookie').split(';')[0];
     const result = await visit('/auth/discord/callback?code=test&state='+state,cookie);
-    assert.equal(result.headers.get('location'),'/');
+    assert.equal(result.headers.get('location'),'/#projects');
     return result.headers.getSetCookie().find(c=>c.startsWith('__Host-miller=')).split(';')[0];
   };
   assert.match(await (await visit('/')).text(),/Continue with Discord/);
@@ -45,6 +47,17 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/auth/discord')).headers.get('referrer-policy'),'no-referrer');
   id='222222222222222222';
   const member=await login();
+  assert.equal((await visit('/api/signins')).status,401);
+  assert.equal((await visit('/api/signins',member)).status,403);
+  displayName='Updated';
+  await login();
+  const users=(await (await visit('/api/signins',admin)).json()).rows;
+  assert.equal(users.length,2);
+  assert.deepEqual(users[1],{id,name:'Updated',username:'tester'});
+  const repeat = await env.DB.prepare(recordSignIn).bind(id,'Updated','tester').run();
+  assert.equal(repeat.meta.changes,0);
+  assert.equal(repeat.meta.rows_written,0);
+  assert.equal((await visit('/api/signins',admin,{})).status,405);
   const add={action:'add',character:'Example',discord:'tester',title:'Boss'};
   const project={action:'add',title:'Build',description:'Example',materials:'Wood'};
   const access={action:'grant',id,roles:['roster_add','researcher']};
@@ -73,6 +86,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/admins',admin,promote)).status,204);
   assert.equal((await visit('/api/admins',admin,promote)).status,409);
   assert.equal((await (await visit('/api/session',member)).json()).admin,true);
+  assert.equal((await visit('/api/signins',member)).status,200);
   const third = '333333333333333333';
   const removeAdmin = {action:'revoke',id:third};
   assert.equal((await visit('/api/admins',member,{action:'grant',id:third})).status,204);
@@ -96,6 +110,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/admins',admin,{action:'delegate',id})).status,204);
   const delegated=await (await visit('/api/session',member)).json();
   assert.ok(delegated.canRevoke && !delegated.admin);
+  assert.equal((await visit('/api/signins',member)).status,403);
   assert.equal((await visit('/api/admins',member,{action:'revoke',id:ownerId})).status,400);
   assert.equal((await visit('/api/admins',member,promote)).status,403);
   assert.equal((await visit('/api/admins',member,removeAdmin)).status,204);

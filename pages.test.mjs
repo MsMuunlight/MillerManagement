@@ -13,7 +13,7 @@ const employee = { id: 7, character: 'River', discord: 'river', title: 'Lead' };
 const project = { id: 3, title: 'Bridge', description: '<b>Repair</b>',
   materials: ' Wood \n\n Nails ', image: 'https://example.org/photo.jpg' };
 
-function page(t, hash = '#home') {
+function page(t, hash = '') {
   const { window } = new JSDOM(html, { url: 'https://example.org/' });
   t.after(() => window.close());
   const { document, FormData, Option } = window;
@@ -64,7 +64,7 @@ function page(t, hash = '#home') {
   return state;
 }
 
-test('home verifies identity, controls admin visibility and expires the session', async t => {
+test('Projects verifies identity, controls admin visibility and expires the session', async t => {
   const p = page(t, '#unknown');
   const { $, events, timers } = p;
   assert.ok(p.document.body.hidden);
@@ -72,7 +72,9 @@ test('home verifies identity, controls admin visibility and expires the session'
   assert.equal($('#status').textContent, 'Signed in as Alex (@alex)');
   assert.equal($('#identity').textContent, 'Discord ID: 42');
   assert.equal($('#access').hidden, false);
-  assert.equal($('nav [aria-current=page]').hash, '#home');
+  assert.equal($('nav [aria-current=page]').hash, '#projects');
+  assert.equal($('#home'),null);
+  assert.deepEqual(p.all('nav a').map(link=>link.textContent),['Projects','Roster','Signed-in Users','Admin']);
   assert.equal($('#sign-out').method, 'post');
   assert.equal($('#sign-out').getAttribute('action'), '/logout');
   p.data.session.admin = false;
@@ -108,7 +110,7 @@ for (const [key, hash, selector, error] of [
     const p = page(t, hash);
     p.status[key] = status;
     await p.start();
-    if (key === 'access') await p.click('summary');
+    if (key === 'access') await p.click('#access summary');
     if (status === 401) assert.deepEqual(p.redirects, ['/']);
     else assert.match(p.$(selector).textContent, error);
   });
@@ -194,12 +196,27 @@ test('delegated member can remove admins without admin controls', async t => {
   assert.deepEqual(p.posts.pop(),['/api/admins',{action:'revoke',id}]);
 });
 
+test('sign-ins show Discord details as text and clear when admin rights are lost',async t=>{
+  const p=page(t,'#signins');
+  p.data.signins={rows:[{id:'123456789012345678',name:'<b>River</b>',username:'river'}]};
+  await p.start();
+  assert.equal(p.$('#signins-link').hidden,false);
+  assert.deepEqual(p.all('#signins td').map(cell=>cell.textContent),['<b>River</b>','@river','123456789012345678']);
+  p.data.session.admin=false;
+  p.data.session.canRevoke=true;
+  await p.events.focus();
+  assert.ok(p.$('#signins').hidden && p.$('#signins-link').hidden);
+  assert.equal(p.$('#signins tbody').childElementCount,0);
+  await p.go('#signins');
+  assert.equal(p.$('#projects').hidden,false);
+});
+
 test('direct admin link stays hidden from members', async t => {
   const p=page(t,'#admin');
   p.data.session.admin=false;
   await p.start();
   assert.ok(p.$('#admin-link').hidden && p.$('#admin').hidden);
-  assert.equal(p.$('#home').hidden,false);
+  assert.equal(p.$('#projects').hidden,false);
 });
 
 test('admin validates, grants multiple permissions and confirms individual revocation', async t => {
@@ -348,12 +365,12 @@ for (const [key, add, edit, submit, error, cancel, validation] of [
     const original = p.data[key];
     p.data[key] = pending.promise;
     await p.go('#' + key);
-    await p.go('#home');
+    await p.go('#admin');
     pending.resolve(original);
     await settle();
     assert.equal(p.$(edit), null);
     assert.ok(p.$(add).hidden);
-    assert.deepEqual(p.all('main section:not([hidden])').map(node => node.id), ['home']);
+    assert.deepEqual(p.all('main section:not([hidden])').map(node => node.id), ['admin']);
   });
 }
 
@@ -407,5 +424,5 @@ test('leaving the roster before fetch resolves ignores the obsolete response', a
   p.events.hashchange();
   await p.go('#home');
   assert.deepEqual(p.redirects, []);
-  assert.equal(p.$('#home').hidden, false);
+  assert.equal(p.$('#projects').hidden, false);
 });

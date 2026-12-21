@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { recordSignIn, listSignIns } from './signins.mjs';
 import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers } from './admins.mjs';
 import { projects } from './projects.mjs';
 import { listChanges, saveTitle, titleChange, titleList } from './titles.mjs';
@@ -21,6 +22,9 @@ export function openRoster(path, titles = readTitles()) {
     path = fileURLToPath(new URL('./data/roster.sqlite', import.meta.url));
   }
   const db = new DatabaseSync(path);
+  db.exec(readFileSync(new URL('./d1/signins.sql', import.meta.url),'utf8'));
+  if (db.prepare('PRAGMA table_info(signed_in_users)').all().some(column => column.name === 'last_sign_in'))
+    db.exec('ALTER TABLE signed_in_users DROP COLUMN last_sign_in');
   db.exec(readFileSync(new URL('./d1/admins.sql', import.meta.url),'utf8'));
   const isAdmin = db.prepare(checkAdmin);
   db.exec(readFileSync(new URL('./d1/titles.sql', import.meta.url),'utf8'));
@@ -57,6 +61,10 @@ export function openRoster(path, titles = readTitles()) {
   const current = db.prepare('SELECT title FROM employees WHERE id=?');
   return {
     projects: projects(db),
+    signIns: {
+      record: user => db.prepare(recordSignIn).run(user.id,user.name,user.username),
+      list: () => db.prepare(listSignIns).all()
+    },
     admins: {
       rights: (id,owner) => adminRights(owner,owner ? null : isAdmin.get(id)),
       revokers: () => db.prepare(listRevokers).all(),
