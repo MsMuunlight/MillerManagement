@@ -39,7 +39,10 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/roster')).status,401);
   assert.equal((await visit('/auth/discord/callback?code=test')).headers.get('location'),'/?error=login');
   const admin=await login();
-  assert.equal(await (await visit('/',admin)).text(),'frontend');
+  const home = await visit('/',admin);
+  assert.equal(home.headers.get('referrer-policy'),'same-origin');
+  assert.equal(await home.text(),'frontend');
+  assert.equal((await visit('/auth/discord')).headers.get('referrer-policy'),'no-referrer');
   id='222222222222222222';
   const member=await login();
   const add={action:'add',character:'Example',discord:'tester',title:'Boss'};
@@ -102,6 +105,12 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/projects',member,project)).status,204);
   assert.equal((await visit('/api/access',admin,{action:'revoke',role:'researcher',id})).status,204);
   assert.equal((await visit('/api/projects',member,project)).status,403);
-  assert.equal((await visit('/logout',member,{})).status,303);
+  for (const origin of ['null','https://wrong.test'])
+    assert.equal((await visit('/logout',member,{},origin)).status,403);
+  assert.equal((await visit('/api/session',member)).status,200);
+  const logout = await visit('/logout',member,{});
+  assert.equal(logout.status,303);
+  assert.equal(logout.headers.get('location'),'/');
+  assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
   assert.equal((await visit('/api/session',member)).status,401);
 });

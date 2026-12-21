@@ -31,7 +31,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
 
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Referrer-Policy', req.method === 'GET' && req.url.split('?')[0] === '/' ? 'same-origin' : 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const send = (status, body = '', type = 'text/plain') => {
       res.writeHead(status, {'Content-Type': type + '; charset=utf-8'});

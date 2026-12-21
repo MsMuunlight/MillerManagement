@@ -99,7 +99,9 @@ export async function handle(request,env,resources) {
   try { response = await route(request,env,resources); }
   catch { response = new Response('Service unavailable',{status:503}); }
   response.headers.set('Cache-Control','no-store');
-  response.headers.set('Referrer-Policy','no-referrer');
+  // A no-referrer form POST can send Origin: null and fail the logout origin check.
+  const home = request.method === 'GET' && new URL(request.url).pathname === '/';
+  response.headers.set('Referrer-Policy',home ? 'same-origin' : 'no-referrer');
   response.headers.set('X-Content-Type-Options','nosniff');
   response.headers.set('Content-Security-Policy',"default-src 'self'; img-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   return response;
