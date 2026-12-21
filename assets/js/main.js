@@ -1,0 +1,286 @@
+"use strict";
+
+const message = document.querySelector("#status");
+let expiry;
+let activeUser;
+function signIn() {
+  document.body.hidden = true;
+  closeDialogs();
+  location.replace("/");
+}
+
+async function showSession() {
+  try {
+    const response = await fetch("/api/session");
+    if (response.status === 401) return signIn();
+    if (!response.ok) throw Error();
+    const { user, remaining, admin } = await response.json();
+    el("#access").hidden = !admin;
+    if (!user || (activeUser && activeUser !== user.id)) return signIn();
+    activeUser = user.id;
+    clearTimeout(expiry);
+    expiry = setTimeout(signIn, remaining);
+    if (document.body.hidden) {
+      message.textContent = `Signed in as ${user.name} (@${user.username})`;
+      document.querySelector("#identity").textContent = "Discord ID: " + user.id;
+      document.body.hidden = false;
+      render();
+    }
+  } catch {
+    document.body.textContent = "Could not verify your session. Refresh to try again.";
+    document.body.hidden = false;
+  }
+}
+
+const el = selector => document.querySelector(selector);
+async function manageAccess(change) {
+  const status = el("#access-status");
+  const list = el("#grants");
+  try {
+    if (change) {
+      const result = await fetch("/api/access", {
+        method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(change)
+      });
+      if (result.status === 401) return signIn();
+      if (result.status === 400) {
+        status.textContent = "Enter a valid Discord user ID other than your admin ID.";
+        return;
+      }
+      if (!result.ok) throw Error();
+      el("#grant").reset();
+    }
+    const response = await fetch("/api/access");
+    if (response.status === 401) return signIn();
+    if (!response.ok) throw Error();
+    const {rows} = await response.json();
+    list.replaceChildren();
+    status.textContent = rows.length ? "Assigned permissions" : "No additional permissions assigned.";
+    for (const {id, role} of rows) {
+      const name = el('#grant input[value="' + role + '"]').parentElement.textContent.trim();
+      const item = document.createElement("li");
+      item.textContent = id + " · " + name;
+      const remove = document.createElement("button");
+      remove.textContent = "Revoke";
+      remove.onclick = () => {
+        if (confirm("Revoke " + name + " for " + id + "?")) manageAccess({action:"revoke", id, role});
+      };
+      item.append(remove);
+      list.append(item);
+    }
+  } catch { status.textContent = "Could not load access settings. Refresh and try again."; }
+}
+el("#access").ontoggle = () => { if (el("#access").open) manageAccess(); };
+el("#grant").onsubmit = event => {
+  event.preventDefault();
+  const data = new FormData(event.target);
+  const roles = data.getAll("permission");
+  if (!roles.length) {
+    el("#access-status").textContent = "Select at least one permission.";
+    return;
+  }
+  manageAccess({action:"grant", id:data.get("id"), roles});
+};
+const dialog = el("dialog");
+const editor = el("#editor");
+let selection;
+let titleOptions = [];
+let revision = 0;
+
+function edit(row) {
+  selection = row;
+  el("#heading").textContent = row ? "Edit employee" : "Add employee";
+  el("#problem").textContent = "";
+  for (const field of editor.querySelectorAll("input")) field.value = row?.[field.name] ?? "";
+  const select = editor.elements.namedItem("title");
+  select.replaceChildren(new Option("Select a title", ""));
+  for (const title of titleOptions) select.add(new Option(title, title));
+  if (row && !titleOptions.includes(row.title))
+    select.add(new Option(row.title + " (current only)", row.title));
+  select.value = row?.title ?? "";
+  dialog.showModal();
+}
+
+async function save(change) {
+  const response = await fetch("/api/roster", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(change)
+  });
+  if (response.status === 401) return signIn();
+  if (!response.ok) throw Error(response.status === 400 ? "Complete all three fields." :
+    "Could not save. Refresh the roster and check your sign-in.");
+  await render();
+}
+
+editor.onsubmit = async event => {
+  event.preventDefault();
+  const button = editor.querySelector("button:last-child");
+  button.disabled = true;
+  try {
+    await save({...Object.fromEntries(new FormData(editor)), action: selection ? "edit" : "add", id: selection?.id});
+    dialog.close();
+  } catch (error) { el("#problem").textContent = error.message; }
+  finally { button.disabled = false; }
+};
+el("#cancel").onclick = () => dialog.close();
+el("#add").onclick = () => edit(null);
+
+const projectDialog = el("#project-dialog");
+const projectForm = el("#project-form");
+function closeDialogs() {
+  dialog.close();
+  projectDialog.close();
+}
+
+function openProject(row) {
+  el("#project-heading").textContent = row ? "Edit project" : "Add project";
+  el("#project-error").textContent = "";
+  projectForm.dataset.id = row?.id ?? "";
+  for (const field of projectForm.querySelectorAll("input, textarea"))
+    field.value = row?.[field.name] ?? "";
+  projectDialog.showModal();
+}
+el("#new-project").onclick = () => openProject();
+el("#dismiss").onclick = () => projectDialog.close();
+
+async function changeProject(data) {
+  const response = await fetch("/api/projects", {
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(data)
+  });
+  if (response.status === 401) return signIn();
+  if (!response.ok) throw Error(response.status === 400
+    ? "Enter a title, description and materials. Image links must use HTTPS."
+    : "Could not save the project. Please try again.");
+  await render();
+}
+
+projectForm.onsubmit = async event => {
+  event.preventDefault();
+  const id = Number(projectForm.dataset.id);
+  const submit = projectForm.querySelector("[type=submit]");
+  submit.disabled = true;
+  try {
+    await changeProject({...Object.fromEntries(new FormData(projectForm)), id, action: id ? "edit" : "add"});
+    projectDialog.close();
+  } catch (error) { el("#project-error").textContent = error.message; }
+  finally { submit.disabled = false; }
+};
+
+function projectCard(row, canEdit) {
+  const card = document.createElement("article");
+  function append(parent, tag, text = "") {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  if (row.image) {
+    const link = append(card, "a");
+    link.href = row.image;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const img = append(link, "img");
+    img.alt = "View image for " + row.title;
+    img.loading = "lazy";
+    img.onerror = () => { link.textContent = "Open image link ↗"; };
+    img.src = row.image;
+  }
+  const content = append(card, "div");
+  append(content, "h3", row.title);
+  append(content, "p", row.description);
+  append(content, "h4", "Needed materials");
+  const list = append(content, "ul");
+  for (const line of row.materials.split("\n")) if (line.trim()) append(list, "li", line.trim());
+  if (canEdit) {
+    const controls = append(content, "footer");
+    append(controls, "button", "Edit").onclick = () => openProject(row);
+    const toggle = append(controls, "button", row.completed ? "Reopen" : "Mark complete");
+    toggle.onclick = async () => {
+      toggle.disabled = true;
+      try { await changeProject({id:row.id, action:row.completed ? "reopen" : "complete"}); }
+      catch (error) { el("#project-status").textContent = error.message; }
+      finally { toggle.disabled = false; }
+    };
+    const remove = append(controls, "button", "Delete");
+    remove.className = "delete-project";
+    remove.setAttribute("aria-label", "Delete project " + row.title);
+    remove.onclick = async () => {
+      if (!confirm('Permanently delete “' + row.title + '”? This cannot be undone.')) return;
+      remove.disabled = true;
+      try { await changeProject({id: row.id, action: "delete"}); }
+      catch { alert("Could not confirm deletion. Refresh the project list before trying again."); }
+      finally { remove.disabled = false; }
+    };
+  }
+  return card;
+}
+
+async function showProjects(version) {
+  const status = el("#project-status");
+  status.textContent = "Loading projects…";
+  try {
+    const response = await fetch("/api/projects");
+    if (response.status === 401) return signIn();
+    if (!response.ok) throw Error();
+    const {rows, canEdit, canAdd} = await response.json();
+    if (version !== revision) return;
+    el("#new-project").hidden = !canAdd;
+    for (const row of rows)
+      el(row.completed ? "#completed" : "#ongoing").append(projectCard(row, canEdit));
+    const count = el("#ongoing").childElementCount;
+    status.textContent = count ? count + (count === 1 ? " ongoing project" : " ongoing projects") : "No ongoing projects.";
+    el("#archive").hidden = count === rows.length;
+  } catch { status.textContent = "Could not load projects. Please refresh."; }
+}
+
+async function render() {
+  const version = ++revision;
+  const page = ["#roster", "#projects"].includes(location.hash) ? location.hash : "#home";
+  for (const section of document.querySelectorAll("main section"))
+    section.hidden = "#" + section.id !== page;
+  for (const link of document.querySelectorAll("nav a"))
+    link.setAttribute("aria-current", link.hash === page ? "page" : "false");
+  el("#ongoing").replaceChildren();
+  el("#completed").replaceChildren();
+  el("#archive").hidden = el("#new-project").hidden = true;
+  el("tbody").replaceChildren();
+  el("table").hidden = el("#add").hidden = true;
+  if (page === "#projects") return showProjects(version);
+  if (page !== "#roster") return;
+  const notice = el("#notice");
+  notice.textContent = "Loading roster…";
+  try {
+    const response = await fetch("/api/roster");
+    if (version !== revision) return;
+    if (response.status === 401) return signIn();
+    if (!response.ok) throw Error();
+    const {rows, canEdit, canAdd, titles} = await response.json();
+    if (version !== revision) return;
+    titleOptions = titles ?? [];
+    el("#add").hidden = !canAdd;
+    el("#actions").hidden = !canEdit;
+    notice.textContent = rows.length ? rows.length + (rows.length === 1 ? " employee" : " employees") :
+      "No employees have been added yet.";
+    el("table").hidden = !rows.length;
+    for (const row of rows) {
+      const tr = el("tbody").insertRow();
+      for (const value of [row.character, row.discord, row.title]) tr.insertCell().textContent = value;
+      if (!canEdit) continue;
+      const cell = tr.insertCell();
+      for (const action of ["Edit", "Remove"]) {
+        const button = document.createElement("button");
+        button.textContent = action;
+        button.setAttribute("aria-label", action + " " + row.character);
+        button.onclick = async () => {
+          if (action === "Edit") return edit(row);
+          if (!confirm("Remove " + row.character + " from the roster?")) return;
+          try { await save({action: "remove", id: row.id}); }
+          catch (error) { notice.textContent = error.message; }
+        };
+        cell.append(button);
+      }
+    }
+  } catch { notice.textContent = "Could not load the roster. Please refresh."; }
+}
+window.addEventListener("hashchange", () => { closeDialogs(); render(); window.scrollTo(0, 0); });
+window.addEventListener("pagehide", () => { document.body.hidden = true; closeDialogs(); });
+window.addEventListener("pageshow", showSession);
+window.addEventListener("focus", showSession);
