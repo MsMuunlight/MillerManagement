@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Miller Management</title>
     <link rel="stylesheet" href="assets/css/styles.css?v=2dd5f93892468cd8">
-    <script src="assets/js/main.js?v=2e14087d0c806e37" defer></script>
+    <script src="assets/js/main.js?v=cfac04de1be87b90" defer></script>
   </head>
   <body hidden>
     <header class="topbar">
@@ -121,8 +121,8 @@
     <dialog aria-labelledby="heading">
       <form id="editor">
         <h3 id="heading"></h3>
-        <label>Character name<input name="character" required maxlength="100"></label>
-        <label>Discord name<input name="discord" required maxlength="100"></label>
+        <label>Character name<input name="character" required maxlength="100" pattern="[^&lt;&gt;]+" title="Names cannot contain angle brackets."></label>
+        <label>Discord name<input name="discord" required maxlength="100" pattern="[^&lt;&gt;]+" title="Names cannot contain angle brackets."></label>
         <label>Title<select name="title" required></select></label>
         <p role="alert" id="problem"></p>
         <button type="button" id="cancel">Cancel</button>

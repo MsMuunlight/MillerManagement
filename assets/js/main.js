@@ -270,7 +270,7 @@ async function save(change) {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(change)
   });
   if (response.status === 401) return signIn();
-  if (!response.ok) throw Error(response.status === 400 ? "Complete all three fields." :
+  if (!response.ok) throw Error(response.status === 400 ? "Complete all three fields. Names cannot contain angle brackets." :
     "Could not save. Refresh the roster and check your sign-in.");
   if (!el("#signins").hidden && change.action === "add") {
     el("#signin-status").textContent = change.character.trim() + " added to the roster.";
