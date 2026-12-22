@@ -1,3 +1,4 @@
+import { validChange } from '../security.mjs';
 import { listSignIns } from '../signins.mjs';
 import { listChanges, saveTitle, titleChange, titleList } from '../titles.mjs';
 import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers, permits } from '../admins.mjs';
@@ -97,6 +98,7 @@ export async function api(request, env, page, session, titles) {
     }
   }
   if (['access','titles'].includes(page) && !admin) return empty(403);
+  if (request.method === 'POST' && !validChange(page, data)) return empty(400);
   if (['access','admins'].includes(page) && request.method === 'POST' && data?.id === adminId)
     return empty(400);
   if (page === 'admins' && request.method === 'POST') {

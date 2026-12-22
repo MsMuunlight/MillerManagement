@@ -75,6 +75,8 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/roster',member,add)).status,403);
   assert.equal((await visit('/api/access',admin,access,'https://wrong.test')).status,403);
   assert.equal((await visit('/api/access',admin,access)).status,204);
+  assert.equal((await visit('/api/roster',member,{...add,character:'Test\0suffix'})).status,400);
+  assert.equal((await visit('/api/roster',member,{...add,extra:true})).status,400);
   assert.equal((await visit('/api/roster',member,add)).status,204);
   const title = {action:'add',title:'Lead'};
   assert.equal((await visit('/api/titles',member,title)).status,403);

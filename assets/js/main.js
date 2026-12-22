@@ -193,7 +193,9 @@ async function manageAccess(change) {
     list.replaceChildren();
     status.textContent = rows.length ? "Assigned permissions" : "No additional permissions assigned.";
     for (const {id, role} of rows) {
-      const name = el('#grant input[value="' + role + '"]').parentElement.textContent.trim();
+      const field = Array.from(document.querySelectorAll('#grant input[name="permission"]'))
+        .find(input => input.value === role);
+      const name = field?.parentElement.textContent.trim() ?? role;
       const item = document.createElement("li");
       item.textContent = id + " · " + name;
       const remove = document.createElement("button");
@@ -314,16 +316,20 @@ function projectCard(row, canEdit) {
     parent.append(node);
     return node;
   }
-  if (row.image) {
+  let imageUrl;
+  if (typeof row.image === "string" && row.image) {
+    try { imageUrl = new URL(row.image); } catch { /* Ignore malformed saved links. */ }
+  }
+  if (imageUrl?.protocol === "https:" && !imageUrl.username && !imageUrl.password) {
     const link = append(card, "a");
-    link.href = row.image;
+    link.href = imageUrl.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     const img = append(link, "img");
     img.alt = "View image for " + row.title;
     img.loading = "lazy";
     img.onerror = () => { link.textContent = "Open image link ↗"; };
-    img.src = row.image;
+    img.src = imageUrl.href;
   }
   const content = append(card, "div");
   append(content, "h3", row.title);

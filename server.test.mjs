@@ -102,6 +102,8 @@ test('Discord login, callback validation and logout', async t => {
   assert.equal((await post({...add,title:' '})).status,400);
   assert.deepEqual(JSON.parse((await visit(path,signed.cookie)).body).titles,['Manager','Lead']);
   assert.equal((await post({...add,title:'Other'})).status,400);
+  assert.equal((await post({...add,character:'Test\0suffix'})).status,400);
+  assert.equal((await post({...add,extra:true})).status,400);
   assert.equal((await post(add)).status,204);
   assert.equal((await post({...add,action:'edit',id:1,title:'Lead'})).status,204);
   account = '123456789012345678';

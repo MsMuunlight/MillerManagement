@@ -43,6 +43,7 @@ function page(t, hash = '') {
     return { status, ok: status === 200, json: () => data[key] };
   }
   runInNewContext(script, {
+    URL,
     document, FormData, Option, fetch, location: state.location,
     window: { addEventListener: (name, fn) => { events[name] = fn; }, scrollTo() {} },
     confirm: () => state.confirmed, alert: message => alerts.push(message),
@@ -293,6 +294,16 @@ test('roster supports legacy titles, editing, adding and confirmed removal', asy
   assert.deepEqual(p.posts.pop(), ['/api/roster', { action: 'remove', id: 7 }]);
   assert.ok($('table').hidden);
   assert.match($('#notice').textContent, /No employees/);
+});
+
+test('saved project text stays literal and untrusted links are omitted', async t => {
+  const p = page(t, '#projects');
+  const title = "O'Brien <b>Workshop</b>";
+  p.data.projects.rows = ['data:text/plain,photo', 'https://user@example.org/photo', 'invalid']
+    .map((image,id) => ({...project,id:id+1,title,image}));
+  await p.start();
+  assert.equal(p.$('article h3').textContent, title);
+  assert.equal(p.$('article b, article a, article img'), null);
 });
 
 test('projects render text, materials, image fallback and archive transitions', async t => {

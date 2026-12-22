@@ -1,3 +1,4 @@
+import { contentSecurityPolicy } from '../security.mjs';
 import { api } from './data.mjs';
 import { recordSignIn } from '../signins.mjs';
 
@@ -114,6 +115,6 @@ export async function handle(request,env,resources) {
   const home = request.method === 'GET' && new URL(request.url).pathname === '/';
   response.headers.set('Referrer-Policy',home ? 'same-origin' : 'no-referrer');
   response.headers.set('X-Content-Type-Options','nosniff');
-  response.headers.set('Content-Security-Policy',"default-src 'self'; img-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  response.headers.set('Content-Security-Policy',contentSecurityPolicy);
   return response;
 }

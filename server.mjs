@@ -1,3 +1,4 @@
+import { contentSecurityPolicy, validChange } from './security.mjs';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -32,7 +33,8 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', req.method === 'GET' && req.url.split('?')[0] === '/' ? 'same-origin' : 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', contentSecurityPolicy);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     const send = (status, body = '', type = 'text/plain') => {
       res.writeHead(status, {'Content-Type': type + '; charset=utf-8'});
       res.end(body);
@@ -113,12 +115,14 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
         const change = JSON.parse(body);
         if (store === roster.admins) {
           if (!permits(currentRights(),change?.action)) return send(403);
+          if (!validChange('admins', change)) return send(400);
           return send(store.change(change,ROSTER_ADMIN_ID));
         }
         if (admin && !currentRights().admin) return send(403);
         const rights = permissions();
         if (!(change?.action === 'add' ? rights.canAdd : rights.canEdit)) return send(403);
         if (store === roster.access && change?.id === ROSTER_ADMIN_ID) return send(400);
+        if (!validChange(pathname.slice('/api/'.length), change)) return send(400);
         const result = store.change(change,ROSTER_ADMIN_ID);
         return send(result);
       } catch (err) {
