@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Miller Management</title>
-    <link rel="stylesheet" href="assets/css/styles.css?v=6c1fc5b16f673661">
-    <script src="assets/js/main.js?v=98f92e98fc3d13bf" defer></script>
+    <link rel="stylesheet" href="assets/css/styles.css?v=2dd5f93892468cd8">
+    <script src="assets/js/main.js?v=2e14087d0c806e37" defer></script>
   </head>
   <body hidden>
     <header class="topbar">
@@ -48,34 +48,24 @@
       </div>
       <details hidden id="access">
         <summary>Manage access</summary>
-        <p>Enter their Discord ID from Signed-in Users. Select any combination. Existing permissions stay in place.</p>
+        <p>Administrator access and permission to remove admins are independent. The Super Admin is protected.</p>
         <form id="grant">
-          <label>Discord user ID<input name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20"></label>
+          <label>Discord user ID<input list="known-accounts" name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20"></label>
           <label><input type="checkbox" name="permission" value="researcher"> Add projects</label>
           <label><input type="checkbox" name="permission" value="roster_add"> Add employees to the roster</label>
           <label><input type="checkbox" name="permission" value="roster_editor"> Edit and remove employees</label>
+          <label><input type="checkbox" name="permission" value="project_assign"> Assign employees to projects</label>
+          <datalist id="known-accounts"></datalist>
+          <label><input type="checkbox" name="permission" value="administrator"> Administrator</label>
+          <label hidden id="delegation"><input type="checkbox" name="permission" value="revoker"> Remove admins</label>
           <button>Grant access</button>
         </form>
         <p role="status" id="access-status"></p>
-        <ul id="grants"></ul>
-      </details>
-      <details hidden id="admins">
-        <summary>Manage administrators</summary>
-        <p>Administrators can add other administrators. Removing one requires separate permission. The Super Admin cannot be removed.</p>
-        <form id="admin-form">
-          <label>Discord user ID<input name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20" autocomplete="off"></label>
-          <button>Add administrator</button>
-        </form>
-        <p id="admin-status" role="status"></p>
-        <ul id="admin-list"></ul>
-        <div hidden id="delegation">
-          <h3>Who can remove admins?</h3>
-          <p>Grant this permission to any Discord user. It stays in effect until you revoke it, even if they lose admin access.</p>
-          <form id="delegate-form">
-            <label>Discord user ID<input name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20" autocomplete="off"></label>
-            <button>Allow admin removal</button>
-          </form>
-          <ul id="revokers"></ul>
+        <div class="scroll">
+          <table hidden aria-label="Assigned permissions" id="permission-table">
+            <thead><tr><th scope="col">Discord account</th></tr></thead>
+            <tbody id="grants"></tbody>
+          </table>
         </div>
       </details>
       </section>
@@ -100,11 +90,18 @@
           <button hidden id="new-project">+ Add project</button>
         </header>
         <p role="status" id="project-status"></p>
-        <div id="ongoing"></div>
-        <details hidden id="archive">
-          <summary>Completed projects</summary>
-          <div id="completed"></div>
-        </details>
+        <div hidden id="project-browser">
+          <aside aria-label="Project list">
+            <div id="ongoing-label">Ongoing projects</div>
+            <div id="ongoing"></div>
+            <details hidden id="archive">
+              <summary>Completed projects <span id="completed-count"></span></summary>
+              <div id="completed"></div>
+            </details>
+          </aside>
+          <select id="project-picker" aria-label="Choose project"></select>
+          <div id="project-detail" aria-live="polite"></div>
+        </div>
       </section>
       <section hidden id="signins">
         <div class="label">Miller Management</div>
@@ -136,6 +133,8 @@
       <form id="project-form">
         <h3 id="project-heading">Add project</h3>
         <label>Title<input name="title" required maxlength="120"></label>
+        <label>Assigned members<select id="member-picker"><option value="">Add a roster member…</option></select></label>
+        <div id="assigned-members" aria-live="polite"></div>
         <label>Description<textarea name="description" required rows="4" maxlength="4000"></textarea></label>
         <label>Needed materials<textarea name="materials" required rows="4" maxlength="4000" placeholder="One material per line, including quantity"></textarea></label>
         <label>Image URL (optional)<input type="url" name="image" maxlength="2048" placeholder="https://example.com/image.jpg"></label>
