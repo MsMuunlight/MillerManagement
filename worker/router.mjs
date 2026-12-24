@@ -97,9 +97,10 @@ async function route(request,env,resources) {
   if ((path === '/assets/js/main.js' || path === '/assets/css/styles.css') &&
       /^[a-f0-9]{16}$/.test(version ?? '')) {
     upstream.searchParams.set('v',version);
-  } else if (path === '/' || path === '/assets/js/main.js' || path === '/assets/css/styles.css') {
-    // Refresh the initial switch to versioned assets, including old open pages.
-    upstream.searchParams.set('release','e184872');
+  }
+  if (path === '/' || path === '/assets/js/main.js' || path === '/assets/css/styles.css') {
+    // Isolate upstream caches by published Pages commit.
+    upstream.searchParams.set('release','0b4b4b0');
   }
   const response = await resources.fetch(upstream.href,{redirect:'manual'});
   if (!response.ok) return empty(502);

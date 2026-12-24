@@ -20,7 +20,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
     assert.equal(options.redirect,'manual');
     if(url.endsWith('/token')) return Response.json({access_token:'fake'});
     if(url.endsWith('/@me')) return Response.json({id,username:'tester',global_name:displayName});
-    assert.equal(url,env.PAGES_BASE+'index.html?release=e184872');
+    assert.equal(url,env.PAGES_BASE+'index.html?release=0b4b4b0');
     assert.equal(options.headers,undefined);
     return new Response('frontend');
   }};
@@ -50,8 +50,14 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
     });
     assert.equal(result.status,200);
   }
-  assert.deepEqual(captured,[env.PAGES_BASE+versioned.slice(1),env.PAGES_BASE+'assets/css/styles.css?release=e184872']);
+  assert.deepEqual(captured,[env.PAGES_BASE+versioned.slice(1)+'&release=0b4b4b0',env.PAGES_BASE+'assets/css/styles.css?release=0b4b4b0']);
   const home = await visit('/',admin);
+  const policy = home.headers.get('content-security-policy');
+  assert.match(policy, /default-src 'self'/);
+  assert.match(policy, /require-trusted-types-for 'script'/);
+  assert.match(policy, /trusted-types 'none'/);
+  assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+  assert.equal(home.headers.get('x-content-type-options'),'nosniff');
   assert.equal(home.headers.get('referrer-policy'),'same-origin');
   assert.equal(await home.text(),'frontend');
   assert.equal((await visit('/auth/discord')).headers.get('referrer-policy'),'no-referrer');
@@ -75,21 +81,49 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/roster',member,add)).status,403);
   assert.equal((await visit('/api/access',admin,access,'https://wrong.test')).status,403);
   assert.equal((await visit('/api/access',admin,access)).status,204);
+  const assigned = await (await visit('/api/access',admin)).json();
+  assert.deepEqual(assigned.rows.find(row => row.id === id && row.role === 'researcher'),
+    {id,role:'researcher',name:'Updated',username:'tester'});
   assert.equal((await visit('/api/roster',member,{...add,character:'Test\0suffix'})).status,400);
   assert.equal((await visit('/api/roster',member,{...add,extra:true})).status,400);
+  for (const key of ['character','discord'])
+    assert.equal((await visit('/api/roster',member,{...add,[key]:'<script>example</script>'})).status,400);
   assert.equal((await visit('/api/roster',member,add)).status,204);
   const title = {action:'add',title:'Lead'};
   assert.equal((await visit('/api/titles',member,title)).status,403);
   assert.equal((await visit('/api/titles',admin,title)).status,204);
+  const multi = {...add,action:'edit',id:1,additionalTitles:['Lead']};
+  assert.equal((await visit('/api/roster',member,multi)).status,403);
+  assert.equal((await visit('/api/roster',admin,multi)).status,204);
   assert.equal((await visit('/api/titles',admin,{action:'add',title:' lead '})).status,409);
   assert.equal((await visit('/api/titles',admin,{action:'remove',title:'Boss'})).status,204);
   const roster = await (await visit('/api/roster',member)).json();
   assert.deepEqual(roster.titles,['Lead']);
   assert.equal(roster.rows[0].title,'Boss');
+  assert.deepEqual(roster.rows[0].additionalTitles,['Lead']);
   assert.equal((await visit('/api/roster',member,add)).status,400);
   assert.equal((await visit('/api/roster',member,{...add,title:'Lead'})).status,204);
-  assert.equal((await visit('/api/projects',member,project)).status,204);
+  const payload = {...project,id:0,image:'https://example.org/image.jpg',memberIds:[1,2],
+    description:"O'Brien's notes; SELECT 42; -- draft"};
+  assert.equal((await visit('/api/projects',member,{...payload,memberIds:[1,1]})).status,400);
+  assert.equal((await visit('/api/projects',member,payload)).status,204);
+  const saved = (await (await visit('/api/projects',member)).json()).rows[0];
+  assert.equal(saved.description,payload.description);
+  assert.deepEqual(saved.assigned.map(m=>m.id),[1,2]);
+  assert.equal((await visit('/api/projects',admin,{...payload,action:'edit',id:saved.id,memberIds:[]})).status,204);
+  assert.deepEqual((await (await visit('/api/projects',member)).json()).rows[0].assigned,[]);
   assert.equal((await (await visit('/api/roster',member)).json()).rows[0].character,'Example');
+  const assignment = {action:'assign',id:saved.id,memberId:1};
+  const grantAssignment = {action:'grant',id,role:'project_assign'};
+  assert.equal((await visit('/api/projects',member,assignment)).status,403);
+  assert.equal((await visit('/api/access',admin,grantAssignment)).status,204);
+  assert.equal((await (await visit('/api/roster',member)).json()).canAssign,true);
+  assert.equal((await visit('/api/projects',member,assignment)).status,204);
+  assert.equal((await visit('/api/projects',member,assignment)).status,409);
+  assert.equal((await visit('/api/projects',member,{...assignment,memberId:2})).status,204);
+  assert.equal((await (await visit('/api/projects',member)).json()).rows[0].assigned.length,2);
+  assert.equal((await visit('/api/access',admin,{...grantAssignment,action:'revoke'})).status,204);
+  assert.equal((await visit('/api/projects',member,assignment)).status,403);
   const remove={action:'delete',id:1};
   assert.equal((await visit('/api/projects',member,remove)).status,403);
   const promote={action:'grant',id};

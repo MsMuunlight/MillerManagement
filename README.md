@@ -44,6 +44,8 @@ The account configured in ROSTER_ADMIN_ID can open Admin → Manage access to gr
 - Previous roster editors keep both roster permissions. Previous researchers keep Add projects.
 - Only the administrator can change permissions or edit, complete, reopen or permanently delete projects.
 
+For an existing D1 database without the memberId column, apply d1/project-member.sql once before deploying the updated Worker. Then apply d1/project-members.sql to existing databases for multiple assignments. New databases include both changes in schema.sql.
+
 The Projects tab lists ongoing projects newest first. The roster administrator can add, edit, complete and reopen projects. Enter one material per line. Optional HTTPS images are loaded by the viewer's browser from the linked host. Only the URL is saved alongside project details in data/roster.sqlite.
 
 Use Admin → Roster titles to add or remove dropdown options. The database stores changes to the defaults in `roster-titles.txt`. Removing a title preserves existing assignments but prevents new ones. Titles do not grant permissions. Apply `d1/titles.sql` before deploying this Worker version. The local server creates this table automatically.
@@ -58,3 +60,9 @@ SQLite stores records in data/roster.sqlite on this computer. Stop the server be
 - `assets/css/styles.css` defines the site styles.
 - `assets/js/main.js` holds browser interactions.
 - `assets/images/` stores images.
+
+### Roster project assignments
+
+Apply d1/project-assign.sql to existing D1 databases after the project member migrations. It preserves existing grants. Local SQLite upgrades automatically.
+
+Expand the chevron beside a character to see their projects. Administrators and accounts granted “Assign employees to projects” can add employees to ongoing projects from the roster or the Assignees section of project details. This permission does not grant project editing, project creation, or roster editing.

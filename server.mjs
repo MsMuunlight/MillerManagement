@@ -90,7 +90,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
         const canEdit = admin || (store === roster && roles.includes('roster_editor'));
         const canAdd = admin || (store === roster && roles.includes('roster_add')) ||
           (store === roster.projects && roles.includes('researcher'));
-        return {canEdit, canAdd};
+        return {canEdit, canAdd, canAssign: admin || roles.includes('project_assign')};
       }
       try {
         if (req.method === 'GET') {
@@ -101,7 +101,8 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
           const rights = permissions();
           const rows = store === roster.access
             ? store.list().filter(row => row.id !== ROSTER_ADMIN_ID) : store.list();
-          return send(200, JSON.stringify({...rights, rows, titles: rights.canEdit || rights.canAdd ? store.titles : undefined}), 'application/json');
+          const members = store === roster.projects && (rights.canAdd || rights.canAssign) ? store.members() : undefined;
+          return send(200, JSON.stringify({...rights, rows, members, titles: rights.canEdit || rights.canAdd ? store.titles : undefined}), 'application/json');
         }
         if (req.headers.origin !== origin) return send(403);
         if (req.method !== 'POST') return send(405);
@@ -120,7 +121,9 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
         }
         if (admin && !currentRights().admin) return send(403);
         const rights = permissions();
-        if (!(change?.action === 'add' ? rights.canAdd : rights.canEdit)) return send(403);
+        const allowed = store === roster.projects && change?.action === 'assign' ? rights.canAssign
+          : change?.action === 'add' ? rights.canAdd : rights.canEdit;
+        if (!allowed) return send(403);
         if (store === roster.access && change?.id === ROSTER_ADMIN_ID) return send(400);
         if (!validChange(pathname.slice('/api/'.length), change)) return send(400);
         const result = store.change(change,ROSTER_ADMIN_ID);

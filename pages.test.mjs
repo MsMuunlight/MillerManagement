@@ -27,7 +27,7 @@ function page(t, hash = '') {
     admins: { rows: [] },
     titles: { rows: ['Boss'] },
     roster: { rows: [employee], titles: ['Lead'], canAdd: true, canEdit: true },
-    projects: { rows: [project], canAdd: true, canEdit: true }
+    projects: { members: [employee], rows: [project], canAdd: true, canEdit: true }
   };
   const state = { data, $, all, posts, alerts, timers, redirects, document, confirmed: true,
     status: {}, events, location: { hash, replace: url => redirects.push(url) } };
@@ -122,40 +122,65 @@ test('owner confirms granting and removing additional administrators', async t =
   const id='123456789012345678';
   p.data.session.owner=true;
   await p.start();
-  assert.equal(p.$('#admins').hidden,false);
+  assert.equal(p.$('#access').hidden,false);
   assert.equal(p.$('#owner-badge').hidden,false);
   assert.equal(p.$('#owner-status').hidden,false);
-  await p.click('#admins summary');
-  p.fill('#admin-form',{id});
+  await p.click('#access summary');
+  p.fill('#grant',{id});
+  await p.click('[value=administrator]');
   p.confirmed=false;
-  await p.click('#admin-form button');
+  await p.click('#grant button');
   assert.equal(p.posts.length,0);
   p.confirmed=true;
   p.data.admins.rows=[{id}];
-  await p.click('#admin-form button');
+  await p.click('#grant button');
   assert.deepEqual(p.posts.pop(),['/api/admins',{action:'grant',id}]);
   p.data.admins.rows=[];
-  await p.click('#admin-list button');
+  await p.click('#grants td:nth-last-child(2) button');
   assert.deepEqual(p.posts.pop(),['/api/admins',{action:'revoke',id}]);
-  p.fill('#delegate-form',{id});
+  p.fill('#grant',{id});
+  await p.click('[value=revoker]');
   p.data.admins.revokers=[{id}];
-  await p.click('#delegate-form button');
+  await p.click('#grant button');
   assert.deepEqual(p.posts.pop(),['/api/admins',{action:'delegate',id}]);
-  await p.click('#revokers button');
+  p.data.admins.revokers=[];
+  await p.click('#grants td:last-child button');
   assert.deepEqual(p.posts.pop(),['/api/admins',{action:'undelegate',id}]);
-  assert.equal(p.$('#admin-list').childElementCount,0);
+  assert.equal(p.$('#grants').childElementCount,0);
+});
+
+test('owner manages ordinary, admin and removal rights in one named row', async t => {
+  const p = page(t, '#admin');
+  const id = '123456789012345678';
+  p.data.session.owner = true;
+  p.data.signins = {rows:[{id,name:'Morgan',username:'morgan'}]};
+  await p.start();
+  await p.click('#access summary');
+  p.fill('#grant',{id});
+  for (const role of ['researcher','administrator','revoker']) await p.click('[value=' + role + ']');
+  p.data.access.rows = [{id, role:'researcher'}];
+  p.data.admins = {rows:[{id}],revokers:[{id}]};
+  await p.click('#grant button');
+  assert.deepEqual(p.posts, [
+    ['/api/access',{action:'grant',id,roles:['researcher']}],
+    ['/api/admins',{action:'grant',id}],
+    ['/api/admins',{action:'delegate',id}]
+  ]);
+  assert.equal(p.all('#grants tr').length, 1);
+  assert.match(p.$('#grants th').textContent, /Morgan@morgan/);
+  assert.equal(p.all('#grants .assigned').length, 3);
 });
 
 test('admin manages titles and cancels removal', async t => {
   const p = page(t,'#admin');
   await p.start();
   assert.equal(p.$('#admin').hidden,false);
-  assert.equal(p.$('#admins').hidden,false);
+  assert.equal(p.$('#access').hidden,false);
   assert.ok(p.$('#delegation').hidden);
   p.data.admins.rows=[{id:'333333333333333333'}];
-  await p.click('#admins summary');
-  assert.equal(p.$('#admin-form').hidden,false);
-  assert.equal(p.$('#admin-list button'),null);
+  await p.click('#access summary');
+  assert.equal(p.$('#grant').hidden,false);
+  assert.equal(p.$('#grants td:last-child button'),null);
   assert.ok(p.$('#owner-badge').hidden);
   assert.equal(p.$('#admin-link').getAttribute('aria-current'),'page');
   p.fill('#title-form',{title:' Lead '});
@@ -177,7 +202,7 @@ test('empty title list disables new hires but preserves editing', async t => {
   await p.start();
   assert.ok(p.$('#add').disabled);
   assert.match(p.$('#notice').textContent,/admin must add a title/);
-  await p.click('td button');
+  await p.click('#roster td:nth-child(4) button');
   assert.equal(p.$('#editor select').value,'Lead');
 });
 
@@ -187,13 +212,14 @@ test('delegated member can remove admins without admin controls', async t => {
   p.data.session.admin=false;
   p.data.session.canRevoke=true;
   p.data.admins.rows=[{id}];
-  const opened=once(p.$('#admins'),'toggle');
+  const opened=once(p.$('#access'),'toggle');
   await p.start();
   await opened;
   await settle();
-  assert.ok(p.$('#admin-form').hidden && p.$('#delegation').hidden);
-  assert.ok(p.$('#access').hidden && p.$('.title-panel').hidden);
-  await p.click('#admin-list button');
+  assert.ok(p.$('#grant').hidden && p.$('#delegation').hidden);
+  assert.ok(!p.$('#access').hidden && p.$('.title-panel').hidden);
+  assert.equal(p.all('#grants button').length,1);
+  await p.click('#grants td:last-child button');
   assert.deepEqual(p.posts.pop(),['/api/admins',{action:'revoke',id}]);
 });
 
@@ -256,7 +282,8 @@ test('admin validates, grants multiple permissions and confirms individual revoc
   p.data.access.rows = [{ id, role: 'researcher' }];
   await click('#grant button');
   assert.deepEqual(p.posts.at(-1), ['/api/access', { action: 'grant', id, roles: ['researcher', 'roster_add'] }]);
-  assert.match($('#grants li').textContent, /Add projects/);
+  assert.equal($('#grants th').textContent, id);
+  assert.equal($('#grants button').textContent, 'Revoke');
   assert.equal($('#grant input').value, '');
   p.confirmed = false;
   await click('#grants button');
@@ -266,6 +293,55 @@ test('admin validates, grants multiple permissions and confirms individual revoc
   await click('#grants button');
   assert.deepEqual(p.posts.at(-1), ['/api/access', { action: 'revoke', id, role: 'researcher' }]);
   assert.equal($('#grants').childElementCount, 0);
+  assert.ok($('#permission-table').hidden);
+});
+
+test('permissions group by ID with signed-in names and inline grants', async t => {
+  const p = page(t, '#admin');
+  const id = '123456789012345678';
+  const account = {id, name:'<b>Alex</b>', username:'alex'};
+  p.data.access.rows = [{...account,role:'researcher'}, {...account,role:'roster_editor'},
+    {id:'123456789012345679',role:'roster_add'}];
+  await p.start();
+  await p.click('#access summary');
+  assert.equal(p.all('#grants tr').length, 2);
+  assert.equal(p.$('#grants th').firstChild.textContent, account.name);
+  assert.equal(p.$('#grants th b'), null);
+  assert.deepEqual(p.all('#grants small').map(el => el.textContent), ['@alex', id]);
+  assert.deepEqual(p.all('#grants tr:first-child button').map(el => el.textContent), ['Revoke','Grant','Revoke','Grant','Grant']);
+  await p.click('#grants tr:first-child td:nth-child(3) button');
+  assert.deepEqual(p.posts.at(-1), ['/api/access',{action:'grant',id,roles:['roster_add']}]);
+});
+
+test('legacy markup in a roster name stays literal and cannot be resaved', async t => {
+  const p = page(t, '#roster');
+  const character = '<script>example</script>';
+  p.data.roster.rows = [{...employee,character}];
+  await p.start();
+  assert.equal(p.$('.employee-projects').textContent,character);
+  assert.equal(p.$('#roster script'),null);
+  await p.click('#roster td:nth-child(4) button');
+  const input = p.$('#editor [name=character]');
+  assert.equal(input.checkValidity(),false);
+  input.value = "O'Brien";
+  assert.equal(input.checkValidity(),true);
+});
+
+test('roster shows multiple roles and supports adding and removing secondary roles', async t => {
+  const p = page(t, '#roster');
+  p.data.roster.titles = ['Lead','Manager'];
+  await p.start();
+  await p.click('#roster td:nth-child(4) button');
+  await p.click('#extra-roles input[value="Manager"]');
+  p.data.roster.rows = [{...employee,additionalTitles:['Manager']}];
+  await p.click('#editor button:last-child');
+  assert.deepEqual(p.posts.pop()[1].additionalTitles,['Manager']);
+  assert.equal(p.$('#roster td:nth-child(3)').textContent,'Lead, Manager');
+  await p.click('#roster td:nth-child(4) button');
+  assert.ok(p.$('#extra-roles input[value="Manager"]').checked);
+  await p.click('#extra-roles input[value="Manager"]');
+  await p.click('#editor button:last-child');
+  assert.deepEqual(p.posts.pop()[1].additionalTitles,[]);
 });
 
 test('roster supports legacy titles, editing, adding and confirmed removal', async t => {
@@ -274,23 +350,23 @@ test('roster supports legacy titles, editing, adding and confirmed removal', asy
   p.data.roster.titles = ['Manager'];
   await p.start();
   assert.deepEqual(p.all('td').slice(0,3).map(cell => cell.textContent), ['River','river','Lead']);
-  await click('td button');
+  await click('#roster td:nth-child(4) button');
   assert.match($('option:checked').textContent, /current only/);
   fill('#editor', { title: 'Manager' });
   await click('#editor button:last-child');
   assert.deepEqual(p.posts.pop(), ['/api/roster', { ...employee, title: 'Manager', action: 'edit' }]);
   await click('#add');
-  assert.equal($('select').options.length, 2);
+  assert.equal($('#editor select').options.length, 2);
   const fields = { character: 'Sam', discord: 'sam', title: 'Manager' };
   fill('#editor', fields);
   await click('#editor button:last-child');
   assert.deepEqual(p.posts.pop(), ['/api/roster', { ...fields, action: 'add' }]);
   p.confirmed = false;
-  await click('td button:last-child');
+  await click('#roster td:nth-child(4) button:last-child');
   assert.equal(p.posts.length, 0);
   p.confirmed = true;
   p.data.roster.rows = [];
-  await click('td button:last-child');
+  await click('#roster td:nth-child(4) button:last-child');
   assert.deepEqual(p.posts.pop(), ['/api/roster', { action: 'remove', id: 7 }]);
   assert.ok($('table').hidden);
   assert.match($('#notice').textContent, /No employees/);
@@ -300,10 +376,41 @@ test('saved project text stays literal and untrusted links are omitted', async t
   const p = page(t, '#projects');
   const title = "O'Brien <b>Workshop</b>";
   p.data.projects.rows = ['data:text/plain,photo', 'https://user@example.org/photo', 'invalid']
-    .map((image,id) => ({...project,id:id+1,title,image}));
+    .map((image,id) => ({...project,id:id+1,title,image,
+      materials:'<em>Wood</em>',assigned:[{name:'<strong>River</strong>'}]}));
   await p.start();
-  assert.equal(p.$('article h3').textContent, title);
-  assert.equal(p.$('article b, article a, article img'), null);
+  for (const row of p.data.projects.rows) {
+    const picker = p.$('#project-picker');
+    picker.value = String(row.id);
+    picker.onchange();
+    assert.equal(p.$('article h3').textContent, title);
+    assert.equal(p.$('article li').textContent, row.materials);
+    assert.equal(p.all('article p').at(-1).textContent, row.assigned[0].name);
+    assert.equal(p.$('article b, article em, article strong, article a, article img'), null);
+  }
+});
+
+test('project titles and mobile picker select one detail view', async t => {
+  const p = page(t, '#projects');
+  p.data.projects.rows = [{ ...project, id: 4, title: 'Old', completed: true },
+    project, { ...project, id: 5, title: 'Road', assigned: [{name: 'River'}, {name: 'Sam'}] }];
+  await p.start();
+  assert.deepEqual(p.all('#ongoing button').map(b => b.textContent), [project.title, 'Road']);
+  assert.equal(p.$('article h3').textContent, project.title);
+  await p.click('#ongoing button:last-child');
+  assert.equal(p.all('article').length, 1);
+  assert.deepEqual(p.all('article h4').map(h => h.textContent), ['Description', 'Needed materials', 'Assignees']);
+  assert.deepEqual(p.all('article p').map(node => node.textContent), [project.description, 'River, Sam']);
+  const picker = p.$('#project-picker');
+  assert.equal(picker.value, '5');
+  picker.value = '4';
+  picker.onchange();
+  assert.equal(p.$('#completed [aria-current]').textContent, 'Old');
+  assert.equal(p.$('#archive').open, true);
+  assert.equal(p.$('#completed-count').textContent, '1');
+  assert.match(p.$('.project-state').textContent, /Completed/);
+  assert.deepEqual(p.all('#project-picker optgroup').map(group => group.label), ['Ongoing projects','Completed projects']);
+  assert.equal(p.$('article h3').textContent, 'Old');
 });
 
 test('projects render text, materials, image fallback and archive transitions', async t => {
@@ -339,18 +446,23 @@ test('project edit preserves fields and add starts with a blank form', async t =
   await p.click('footer button');
   p.fill('#project-form', { title: 'Road' });
   await p.click('#project-form [type=submit]');
-  assert.deepEqual(p.posts.pop(), ['/api/projects', { ...project, title: 'Road', action: 'edit' }]);
+  assert.deepEqual(p.posts.pop(), ['/api/projects', { ...project, memberIds: [], title: 'Road', action: 'edit' }]);
   await p.click('#new-project');
   assert.equal(p.$('#project-form input').value, '');
   const fields = { title: 'Roof', description: 'Fix', materials: 'Tiles', image: '' };
+  const select = p.$('#project-form select');
+  assert.equal(select.value, '');
+  assert.match(select.options[1].text, /River/);
+  select.value = '7';
+  select.onchange();
   p.fill('#project-form', fields);
   await p.click('#project-form [type=submit]');
-  assert.deepEqual(p.posts.pop(), ['/api/projects', { ...fields, id: 0, action: 'add' }]);
+  assert.deepEqual(p.posts.pop(), ['/api/projects', { ...fields, memberIds: [7], id: 0, action: 'add' }]);
   assert.equal(p.$('#project-dialog').open, false);
 });
 
 for (const [key, add, edit, submit, error, cancel, validation] of [
-  ['roster', '#add', 'td button', '#editor button:last-child', '#problem', '#cancel', /three fields/],
+  ['roster', '#add', '#roster td:nth-child(4) button', '#editor button:last-child', '#problem', '#cancel', /three fields/],
   ['projects', '#new-project', 'footer button', '#project-form [type=submit]', '#project-error', '#dismiss', /HTTPS/]
 ]) {
   test(key + ' separates read, add and edit permissions', async t => {
@@ -414,7 +526,8 @@ test('failed project actions restore controls and report the failure', async t =
   await p.click('.delete-project');
   assert.match(p.alerts[0], /confirm deletion/);
   assert.equal(p.$('footer button:disabled'), null);
-  assert.equal(p.all('article').length, 2);
+  assert.equal(p.all('#project-picker option').length, 2);
+  assert.equal(p.all('article').length, 1);
 });
 
 test('failed removal keeps employees visible', async t => {
@@ -424,9 +537,9 @@ test('failed removal keeps employees visible', async t => {
   await p.start();
   assert.equal(p.$('#notice').textContent, '2 employees');
   p.status.post = 500;
-  await p.click('td button:last-child');
+  await p.click('#roster td:nth-child(4) button:last-child');
   assert.match(p.$('#notice').textContent, /Could not save/);
-  assert.equal(p.all('tbody tr').length, 2);
+  assert.equal(p.all('#roster .employee-projects').length, 2);
 });
 
 test('failed grants retain selections and expired grants redirect', async t => {
@@ -453,4 +566,71 @@ test('leaving the roster before fetch resolves ignores the obsolete response', a
   await p.go('#home');
   assert.deepEqual(p.redirects, []);
   assert.equal(p.$('#projects').hidden, false);
+});
+
+test('project editor restores multiple assignments and allows individual removal', async t => {
+  const p = page(t, '#projects');
+  p.data.projects.members.push({...employee,id:8,character:'Sam'});
+  p.data.projects.rows = [{...project,assigned:[{id:7,name:'River'},{id:8,name:'Sam'}]}];
+  await p.start();
+  assert.match(p.$('article').textContent, /River, Sam/);
+  await p.click('footer button');
+  assert.equal(p.all('#assigned-members button').length, 2);
+  await p.click('#assigned-members button');
+  assert.equal(p.all('#assigned-members button').length, 1);
+  const picker = p.$('#member-picker');
+  assert.equal(picker.options[1].disabled, false);
+  picker.value = '7';
+  picker.onchange();
+  assert.equal(picker.options[1].disabled, true);
+  await p.click('#project-form [type=submit]');
+  assert.deepEqual(p.posts.pop()[1].memberIds, [8,7]);
+});
+
+test('employee chevron shows assignments and independently gates assignment controls', async t => {
+  const p = page(t, '#roster');
+  Object.assign(p.data.roster, {canEdit:false, canAdd:false, canAssign:false});
+  p.data.projects.rows = [project, {...project,id:4,title:'Road',assigned:[{id:7}]},
+    {...project,id:5,title:'Barn',completed:1,memberId:7}];
+  await p.start();
+  await p.click('.employee-projects');
+  assert.deepEqual(p.all('.employee-detail li').map(li=>li.textContent), ['Road','Barn (Completed)']);
+  assert.equal(p.$('.employee-detail form'),null);
+  await p.click('.employee-projects');
+  assert.ok(p.$('.employee-detail').parentElement.hidden);
+  p.data.roster.canAssign = true;
+  await p.go('#roster');
+  assert.equal(p.$('.assign-project'), null);
+  await p.click('.employee-projects');
+  assert.equal(p.all('.employee-detail option').length,2);
+  p.$('.employee-detail select').value = '3';
+  p.status.post = 403;
+  await p.click('.employee-detail button');
+  assert.deepEqual(p.posts.pop(), ['/api/projects',{action:'assign',id:3,memberId:7}]);
+  assert.match(p.$('.employee-detail').textContent,/no longer have permission/);
+});
+
+test('assign employees from project details without editing the project', async t => {
+  const p = page(t, '#projects');
+  const active = {...project,assigned:[{id:8,name:'Sam'}]};
+  Object.assign(p.data.projects, {canEdit:false,canAdd:false,canAssign:true,
+    members:[employee,{...employee,id:8,character:'Sam'}],rows:[active]});
+  await p.start();
+  assert.equal(p.$('article footer'),null);
+  await p.click('.assign-employee');
+  assert.equal(p.all('.employee-picker option').length,2);
+  p.$('.employee-picker select').value = '7';
+  active.assigned.push({id:7,name:'River'});
+  await p.click('.employee-picker button');
+  assert.deepEqual(p.posts.pop(), ['/api/projects',{action:'assign',id:3,memberId:7}]);
+  assert.match(p.$('article').textContent,/Sam, River/);
+  await p.click('.assign-employee');
+  assert.match(p.$('.employee-picker span').textContent,/already assigned/);
+  active.completed = true;
+  await p.go('#projects');
+  assert.equal(p.$('.assign-employee'),null);
+  active.completed = false;
+  p.data.projects.canAssign = false;
+  await p.go('#projects');
+  assert.equal(p.$('.assign-employee'),null);
 });

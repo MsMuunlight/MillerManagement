@@ -1,3 +1,7 @@
+export const listGrants = `SELECT g.discord_id AS id, g.role, u.display_name AS name, u.username
+  FROM role_grants g LEFT JOIN signed_in_users u ON u.discord_id = g.discord_id
+  ORDER BY g.discord_id, g.role`;
+
 export const recordSignIn = `INSERT INTO signed_in_users(discord_id,display_name,username)
   VALUES (?,?,?) ON CONFLICT(discord_id) DO UPDATE SET
   display_name=excluded.display_name, username=excluded.username

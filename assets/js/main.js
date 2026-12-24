@@ -4,6 +4,9 @@ const message = document.querySelector("#status");
 let expiry;
 let activeUser;
 let canRevokeAdmins = false;
+let isAdmin = false;
+let isOwner = false;
+let accessVersion = 0;
 function signIn() {
   document.body.hidden = true;
   closeDialogs();
@@ -16,20 +19,29 @@ async function showSession() {
     if (response.status === 401) return signIn();
     if (!response.ok) throw Error();
     const { user, remaining, admin, owner, canRevoke } = await response.json();
-    const previous = canRevokeAdmins;
+    const changed = isAdmin !== Boolean(admin) || isOwner !== Boolean(owner) ||
+      canRevokeAdmins !== Boolean(owner || canRevoke);
+    isAdmin = Boolean(admin);
+    isOwner = Boolean(owner);
     canRevokeAdmins = Boolean(owner || canRevoke);
-    el("#admins").hidden = !admin && !canRevokeAdmins;
     el("#delegation").hidden = !owner;
-    el("#admin-form").hidden = !admin;
+    el("#grant").hidden = !admin;
     el(".title-panel").hidden = !admin;
     el("#owner-badge").hidden = !owner;
     el("#owner-status").hidden = !owner;
-    el("#access").hidden = !admin;
+    el("#access").hidden = !admin && !canRevokeAdmins;
     el("#admin-link").hidden = !admin && !canRevokeAdmins;
     el("#signins-link").hidden = !admin;
     if (!admin && !el("#signins").hidden) render();
     if (el("#admin-link").hidden && !el("#admin").hidden) render();
-    if (previous !== canRevokeAdmins && el("#admins").open) manageAdmins();
+    if (changed) {
+      accessVersion++;
+      el("#grants").replaceChildren();
+      el("#known-accounts").replaceChildren();
+      el("#grant").reset();
+      el("#permission-table").hidden = true;
+      if (el("#access").open && !el("#access").hidden) manageAccess();
+    }
     if (!user || (activeUser && activeUser !== user.id)) return signIn();
     activeUser = user.id;
     clearTimeout(expiry);
@@ -47,81 +59,6 @@ async function showSession() {
 }
 
 const el = selector => document.querySelector(selector);
-const adminForm = el("#admin-form");
-async function manageAdmins(change) {
-  const status = el("#admin-status");
-  const panel = el("#admins");
-  const list = el("#admin-list");
-  panel.inert = true;
-  try {
-    let feedback = "";
-    if (change) {
-      const result = await fetch("/api/admins", {
-        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(change)
-      });
-      if (result.status === 401) return signIn();
-      if (result.status === 400) {
-        status.textContent = "Enter a valid Discord user ID other than the owner’s.";
-        return;
-      }
-      if (result.status === 403) {
-        status.textContent = "You no longer have permission for this action. Refresh the page.";
-        return;
-      }
-      if (result.status === 409) feedback = "No change needed.";
-      else if (!result.ok) throw Error();
-      else feedback = {grant:"Administrator added.",revoke:"Administrator removed.",
-        delegate:"Admin removal allowed.",undelegate:"Admin removal permission revoked."}[change.action];
-      if (change.action === "grant") adminForm.reset();
-      if (change.action === "delegate") el("#delegate-form").reset();
-    }
-    const response = await fetch("/api/admins");
-    if (response.status === 401) return signIn();
-    if (!response.ok) throw Error();
-    const {rows,revokers=[]} = await response.json();
-    list.replaceChildren();
-    status.textContent = feedback || (rows.length ? "Additional administrators" : "No additional administrators.");
-    for (const {id} of rows) {
-      const item = document.createElement("li");
-      item.textContent = id;
-      list.append(item);
-      if (!canRevokeAdmins) continue;
-      const remove = document.createElement("button");
-      remove.textContent = "Remove";
-      remove.onclick = () => {
-        if (confirm("Remove admin access for " + id + "? Individual permissions will remain."))
-          manageAdmins({action:"revoke",id});
-      };
-      item.append(remove);
-    }
-    el("#revokers").replaceChildren();
-    for (const {id} of revokers) {
-      const item = document.createElement("li");
-      item.textContent = id;
-      const button = document.createElement("button");
-      button.textContent = "Revoke permission";
-      button.onclick = () => {
-        if (confirm("Stop " + id + " from removing admins?")) manageAdmins({action:"undelegate",id});
-      };
-      item.append(button);
-      el("#revokers").append(item);
-    }
-  } catch { status.textContent = "Could not verify administrators. Reopen this panel to refresh."; }
-  finally { panel.inert = false; }
-}
-el("#admins").ontoggle = () => { if (el("#admins").open) manageAdmins(); };
-el("#delegate-form").onsubmit = event => {
-  event.preventDefault();
-  const id = event.target.elements.namedItem("id").value;
-  if (confirm("Allow " + id + " to remove any administrator except the Super Admin?"))
-    manageAdmins({action:"delegate",id});
-};
-adminForm.onsubmit = event => {
-  event.preventDefault();
-  const id = adminForm.elements.namedItem("id").value;
-  if (confirm("Grant administrator access to Discord ID " + id + "? Verify the ID before continuing."))
-    manageAdmins({action:"grant",id});
-};
 const titleForm = el("#title-form");
 async function manageTitles(change) {
   const status = el("#title-status");
@@ -170,43 +107,121 @@ titleForm.onsubmit = event => {
   event.preventDefault();
   manageTitles({action:"add",title:titleForm.elements.namedItem("title").value.trim()});
 };
-async function manageAccess(change) {
+const permissions = Array.from(document.querySelectorAll('#grant input[name="permission"]'), input => {
+  const label = input.parentElement.textContent.trim();
+  return {role: input.value, label};
+});
+
+function adminAction(id, role, assigned) {
+  const action = role === "administrator" ? (assigned ? "revoke" : "grant")
+    : (assigned ? "undelegate" : "delegate");
+  const prompt = {
+    grant: "Grant administrator access to " + id + "?",
+    revoke: "Remove administrator access from " + id + "? Other permissions will remain.",
+    delegate: "Allow " + id + " to remove administrators except the Super Admin?",
+    undelegate: "Stop " + id + " from removing administrators?"
+  };
+  return confirm(prompt[action]) ? ["/api/admins", {action, id}] : null;
+}
+
+async function manageAccess(changes = []) {
+  const version = ++accessVersion;
   const status = el("#access-status");
   const list = el("#grants");
+  const panel = el("#access");
+  panel.inert = true;
+  let feedback = "";
   try {
-    if (change) {
-      const result = await fetch("/api/access", {
+    for (const [url, change] of changes) {
+      const result = await fetch(url, {
         method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(change)
       });
+      if (version !== accessVersion) return;
       if (result.status === 401) return signIn();
-      if (result.status === 400) {
-        status.textContent = "Enter a valid Discord user ID. Super Admin permissions cannot be changed.";
-        return;
+      if (!result.ok && result.status !== 409) {
+        feedback = result.status === 400 ? "Enter a valid Discord user ID. Super Admin permissions cannot be changed."
+          : result.status === 403 ? "You no longer have permission for this action. Refresh the page."
+          : "Could not load access settings. Check the table before retrying.";
+        break;
       }
-      if (!result.ok) throw Error();
-      el("#grant").reset();
     }
-    const response = await fetch("/api/access");
-    if (response.status === 401) return signIn();
-    if (!response.ok) throw Error();
-    const {rows} = await response.json();
+    if (changes.length && !feedback) el("#grant").reset();
+    const urls = isAdmin ? ["/api/admins", "/api/access", "/api/signins"] : ["/api/admins"];
+    const responses = await Promise.all(urls.map(url => fetch(url)));
+    if (version !== accessVersion) return;
+    if (responses.some(r => r.status === 401)) return signIn();
+    if (responses.some(r => !r.ok)) throw Error();
+    const [admins, grants, directory] = await Promise.all(responses.map(r => r.json()));
+    if (version !== accessVersion) return;
+    const names = new Map();
+    const options = el("#known-accounts");
+    options.replaceChildren();
+    for (const user of directory?.rows ?? []) {
+      names.set(user.id, user);
+      options.append(new Option(user.name + " (@" + user.username + ")", user.id));
+    }
+    const accounts = new Map();
+    function add(user, role) {
+      const {id} = user;
+      const {name, username} = names.get(id) ?? user;
+      if (!accounts.has(id)) accounts.set(id, {name, username, roles: new Set()});
+      accounts.get(id).roles.add(role);
+    }
+    for (const grant of grants?.rows ?? []) add(grant, grant.role);
+    for (const user of admins.rows) add(user, "administrator");
+    if (isOwner) for (const user of admins.revokers ?? []) add(user, "revoker");
+    const columns = permissions.filter(({role}) => role === "administrator" ||
+      (role === "revoker" ? isOwner : isAdmin));
+    const headers = el("#permission-table thead tr");
+    headers.replaceChildren(headers.firstElementChild);
+    for (const {label} of columns) {
+      const header = document.createElement("th");
+      header.scope = "col";
+      header.textContent = label;
+      headers.append(header);
+    }
     list.replaceChildren();
-    status.textContent = rows.length ? "Assigned permissions" : "No additional permissions assigned.";
-    for (const {id, role} of rows) {
-      const field = Array.from(document.querySelectorAll('#grant input[name="permission"]'))
-        .find(input => input.value === role);
-      const name = field?.parentElement.textContent.trim() ?? role;
-      const item = document.createElement("li");
-      item.textContent = id + " · " + name;
-      const remove = document.createElement("button");
-      remove.textContent = "Revoke";
-      remove.onclick = () => {
-        if (confirm("Revoke " + name + " for " + id + "?")) manageAccess({action:"revoke", id, role});
-      };
-      item.append(remove);
-      list.append(item);
+    status.textContent = feedback || (accounts.size ? "Assigned permissions" : "No additional permissions assigned.");
+    el("#permission-table").hidden = !accounts.size;
+    for (const [id, {name, username, roles}] of accounts) {
+      const row = list.insertRow();
+      const account = document.createElement("th");
+      account.scope = "row";
+      row.append(account);
+      if (name) account.append(name);
+      if (username) {
+        const handle = document.createElement("small");
+        handle.textContent = "@" + username;
+        account.append(handle);
+      }
+      const number = document.createElement(name || username ? "small" : "span");
+      number.textContent = id;
+      account.append(number);
+      for (const {role, label} of columns) {
+        const assigned = roles.has(role);
+        const cell = row.insertCell();
+        cell.classList.toggle("assigned", assigned);
+        cell.append(assigned ? "Granted" : "Not granted");
+        if (role === "administrator" && assigned && !canRevokeAdmins) continue;
+        const button = document.createElement("button");
+        button.textContent = assigned ? "Revoke" : "Grant";
+        button.setAttribute("aria-label", button.textContent + " " + label + " for " + id);
+        button.onclick = () => {
+          if (role === "administrator" || role === "revoker") {
+            const change = adminAction(id, role, assigned);
+            if (change) manageAccess([change]);
+          } else if (!assigned || confirm("Revoke " + label + " for " + id + "?")) {
+            manageAccess([["/api/access", assigned ? {action:"revoke", id, role} : {action:"grant", id, roles:[role]}]]);
+          }
+        };
+        cell.append(button);
+      }
     }
-  } catch { status.textContent = "Could not load access settings. Refresh and try again."; }
+  } catch {
+    if (version === accessVersion) status.textContent = "Could not load access settings. Refresh and try again.";
+  } finally {
+    if (version === accessVersion) panel.inert = false;
+  }
 }
 el("#access").ontoggle = () => { if (el("#access").open) manageAccess(); };
 el("#grant").onsubmit = event => {
@@ -217,7 +232,17 @@ el("#grant").onsubmit = event => {
     el("#access-status").textContent = "Select at least one permission.";
     return;
   }
-  manageAccess({action:"grant", id:data.get("id"), roles});
+  const id = data.get("id");
+  const changes = [];
+  const ordinary = roles.filter(role => role !== "administrator" && role !== "revoker");
+  if (ordinary.length) changes.push(["/api/access", {action:"grant", id, roles:ordinary}]);
+  for (const role of ["administrator", "revoker"]) {
+    if (!roles.includes(role)) continue;
+    const change = adminAction(id, role, false);
+    if (!change) return;
+    changes.push(change);
+  }
+  manageAccess(changes);
 };
 const dialog = el("dialog");
 const editor = el("#editor");
@@ -229,14 +254,35 @@ function edit(row, discord = "") {
   selection = row;
   el("#heading").textContent = row ? "Edit employee" : "Add employee";
   el("#problem").textContent = "";
-  for (const field of editor.querySelectorAll("input")) field.value = row?.[field.name] ?? "";
+  for (const field of editor.querySelectorAll("input[name]")) field.value = row?.[field.name] ?? "";
   if (!row) editor.elements.namedItem("discord").value = discord;
   const select = editor.elements.namedItem("title");
-  select.replaceChildren(new Option("Select a title", ""));
-  for (const title of titleOptions) select.add(new Option(title, title));
-  if (row && !titleOptions.includes(row.title))
-    select.add(new Option(row.title + " (current only)", row.title));
+  select.replaceChildren(new Option("Select a role", ""));
+  const extras = row?.additionalTitles ?? [];
+  const roles = new Set([...titleOptions, ...(row ? [row.title, ...extras] : [])]);
+  const choices = el("#extra-roles div");
+  choices.replaceChildren();
+  for (const title of roles) {
+    const label = titleOptions.includes(title) ? title : title + " (current only)";
+    select.add(new Option(label, title));
+    const item = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = title;
+    box.checked = extras.includes(title);
+    item.append(box, label);
+    choices.append(item);
+  }
   select.value = row?.title ?? "";
+  function updateRoles() {
+    el("#extra-roles").hidden = roles.size < 2 || !select.value;
+    for (const box of choices.querySelectorAll("input")) {
+      box.parentElement.hidden = box.value === select.value;
+      if (box.parentElement.hidden) box.checked = false;
+    }
+  }
+  select.onchange = updateRoles;
+  updateRoles();
   dialog.showModal();
 }
 
@@ -245,7 +291,7 @@ async function save(change) {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(change)
   });
   if (response.status === 401) return signIn();
-  if (!response.ok) throw Error(response.status === 400 ? "Complete all three fields." :
+  if (!response.ok) throw Error(response.status === 400 ? "Complete all three fields. Names cannot contain angle brackets." :
     "Could not save. Refresh the roster and check your sign-in.");
   if (!el("#signins").hidden && change.action === "add") {
     el("#signin-status").textContent = change.character.trim() + " added to the roster.";
@@ -259,7 +305,10 @@ editor.onsubmit = async event => {
   const button = editor.querySelector("button:last-child");
   button.disabled = true;
   try {
-    await save({...Object.fromEntries(new FormData(editor)), action: selection ? "edit" : "add", id: selection?.id});
+    const fields = Object.fromEntries(new FormData(editor));
+    const extras = [...editor.querySelectorAll("#extra-roles input:checked")].map(box => box.value);
+    if (extras.length || selection?.additionalTitles?.length) fields.additionalTitles = extras;
+    await save({...fields, action: selection ? "edit" : "add", id: selection?.id});
     dialog.close();
   } catch (error) { el("#problem").textContent = error.message; }
   finally { button.disabled = false; }
@@ -274,12 +323,43 @@ function closeDialogs() {
   projectDialog.close();
 }
 
+const memberPicker = el("#member-picker");
+const selectedMembers = new Set();
+function showAssignments() {
+  const container = el("#assigned-members");
+  container.replaceChildren();
+  memberPicker.value = "";
+  for (const option of memberPicker.options) {
+    const id = Number(option.value);
+    option.disabled = selectedMembers.has(id);
+    if (!option.disabled) continue;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = option.text + " ×";
+    remove.setAttribute("aria-label", "Remove " + option.text);
+    remove.onclick = () => {
+      selectedMembers.delete(id);
+      showAssignments();
+      memberPicker.focus();
+    };
+    container.append(remove);
+  }
+}
+memberPicker.onchange = () => {
+  if (memberPicker.value) selectedMembers.add(Number(memberPicker.value));
+  showAssignments();
+};
+
 function openProject(row) {
   el("#project-heading").textContent = row ? "Edit project" : "Add project";
   el("#project-error").textContent = "";
   projectForm.dataset.id = row?.id ?? "";
   for (const field of projectForm.querySelectorAll("input, textarea"))
     field.value = row?.[field.name] ?? "";
+  selectedMembers.clear();
+  for (const member of row?.assigned ?? []) selectedMembers.add(member.id);
+  if (row?.memberId) selectedMembers.add(row.memberId);
+  showAssignments();
   projectDialog.showModal();
 }
 el("#new-project").onclick = () => openProject();
@@ -290,9 +370,24 @@ async function changeProject(data) {
     method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(data)
   });
   if (response.status === 401) return signIn();
-  if (!response.ok) throw Error(response.status === 400
-    ? "Enter a title, description and materials. Image links must use HTTPS."
-    : "Could not save the project. Please try again.");
+  if (data.action === "assign" && !response.ok) {
+    if (response.status === 403) throw Error("You no longer have permission to assign employees.");
+    if (response.status === 409) throw Error("That assignment is no longer available. Refresh the project.");
+    throw Error("Could not assign this employee. Please try again.");
+  }
+  if (response.status === 400) {
+    if (data.image?.trim()) {
+      let url;
+      try { url = new URL(data.image.trim()); } catch { /* Invalid link */ }
+      if (url?.protocol !== "https:" || url.username || url.password)
+        throw Error("Use an HTTPS image URL without a username or password.");
+    }
+    for (const [key, label] of Object.entries({title:"Title", description:"Description", materials:"Needed materials"}))
+      if (typeof data[key] === "string" && !data[key].trim()) throw Error(label + " cannot be blank.");
+    throw Error(data.memberIds?.length ? "Could not save the project. Check that all assigned members are still on the roster."
+      : "Could not save the project. Check the text fields and use HTTPS for any image link.");
+  }
+  if (!response.ok) throw Error("Could not save the project. Please try again.");
   await render();
 }
 
@@ -302,13 +397,17 @@ projectForm.onsubmit = async event => {
   const submit = projectForm.querySelector("[type=submit]");
   submit.disabled = true;
   try {
-    await changeProject({...Object.fromEntries(new FormData(projectForm)), id, action: id ? "edit" : "add"});
+    const fields = Object.fromEntries(new FormData(projectForm));
+    fields.memberIds = [...selectedMembers];
+    await changeProject({...fields, id, action: id ? "edit" : "add"});
     projectDialog.close();
   } catch (error) { el("#project-error").textContent = error.message; }
   finally { submit.disabled = false; }
 };
 
-function projectCard(row, canEdit) {
+let selectedProjectId;
+
+function projectCard(row, canEdit, canAssign, members) {
   const card = document.createElement("article");
   function append(parent, tag, text = "") {
     const node = document.createElement(tag);
@@ -316,6 +415,10 @@ function projectCard(row, canEdit) {
     parent.append(node);
     return node;
   }
+  const heading = append(card, "header");
+  append(heading, "h3", row.title);
+  const badge = append(heading, "span", row.completed ? "✓ Completed" : "Ongoing");
+  badge.className = row.completed ? "project-state finished" : "project-state";
   let imageUrl;
   if (typeof row.image === "string" && row.image) {
     try { imageUrl = new URL(row.image); } catch { /* Ignore malformed saved links. */ }
@@ -332,13 +435,62 @@ function projectCard(row, canEdit) {
     img.src = imageUrl.href;
   }
   const content = append(card, "div");
-  append(content, "h3", row.title);
-  append(content, "p", row.description);
-  append(content, "h4", "Needed materials");
-  const list = append(content, "ul");
+  function box(title) {
+    const section = append(content, "div");
+    append(section, "h4", title);
+    return section;
+  }
+  append(box("Description"), "p", row.description);
+  const list = append(box("Needed materials"), "ul");
+  const team = box("Assignees");
+  append(team, "p", row.assigned?.map(m => m.name).join(", ") || row.memberName || "Unassigned");
+  if (canAssign && !row.completed) {
+    const header = document.createElement("header");
+    header.append(team.firstElementChild);
+    team.prepend(header);
+    const toggle = append(header, "button", "Assign employee");
+    toggle.className = "assign-employee";
+    toggle.setAttribute("aria-expanded", "false");
+    const form = append(team, "form");
+    form.hidden = true;
+    form.className = "employee-picker";
+    const select = append(form, "select");
+    select.setAttribute("aria-label", "Choose an employee");
+    select.required = true;
+    select.add(new Option("Choose an employee", ""));
+    const assigned = new Set(row.assigned?.map(m => m.id));
+    for (const member of members) {
+      if (assigned.has(member.id) || member.id === row.memberId) continue;
+      select.add(new Option(member.character + " (" + member.discord + ")", member.id));
+    }
+    const submit = append(form, "button", "Assign");
+    const status = append(form, "span");
+    status.setAttribute("role", "status");
+    if (select.options.length === 1) {
+      select.hidden = submit.hidden = true;
+      status.textContent = members.length ? "Everyone on the roster is already assigned." : "The roster is empty.";
+    }
+    toggle.onclick = () => {
+      form.hidden = !form.hidden;
+      toggle.setAttribute("aria-expanded", String(!form.hidden));
+      toggle.textContent = form.hidden ? "Assign employee" : "Cancel";
+      if (!form.hidden && !select.hidden) select.focus();
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!select.value) return;
+      submit.disabled = select.disabled = toggle.disabled = true;
+      try {
+        await changeProject({action:"assign", id:row.id, memberId:Number(select.value)});
+      } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = select.disabled = toggle.disabled = false;
+      }
+    };
+  }
   for (const line of row.materials.split("\n")) if (line.trim()) append(list, "li", line.trim());
   if (canEdit) {
-    const controls = append(content, "footer");
+    const controls = append(card, "footer");
     append(controls, "button", "Edit").onclick = () => openProject(row);
     const toggle = append(controls, "button", row.completed ? "Reopen" : "Mark complete");
     toggle.onclick = async () => {
@@ -368,13 +520,45 @@ async function showProjects(version) {
     const response = await fetch("/api/projects");
     if (response.status === 401) return signIn();
     if (!response.ok) throw Error();
-    const {rows, canEdit, canAdd} = await response.json();
+    const {rows, canEdit, canAdd, canAssign, members = []} = await response.json();
     if (version !== revision) return;
+    const select = memberPicker;
+    select.replaceChildren(new Option(members.length ? "Add a roster member…" : "No roster members", ""));
+    for (const member of members) select.add(new Option(member.character + " (" + member.discord + ")", member.id));
     el("#new-project").hidden = !canAdd;
-    for (const row of rows)
-      el(row.completed ? "#completed" : "#ongoing").append(projectCard(row, canEdit));
+    const picker = el("#project-picker");
+    const buttons = new Map();
+    const groups = ["Ongoing projects", "Completed projects"].map(label => {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      return group;
+    });
+    function selectProject(row) {
+      buttons.get(selectedProjectId)?.removeAttribute("aria-current");
+      selectedProjectId = row.id;
+      buttons.get(row.id).setAttribute("aria-current", "true");
+      picker.value = String(row.id);
+      if (row.completed) el("#archive").open = true;
+      el("#project-detail").replaceChildren(projectCard(row, canEdit, canAssign, members));
+    }
+    for (const row of rows) {
+      const button = document.createElement("button");
+      button.textContent = row.title;
+      button.onclick = () => selectProject(row);
+      buttons.set(row.id, button);
+      el(row.completed ? "#completed" : "#ongoing").append(button);
+      groups[row.completed ? 1 : 0].append(new Option(row.title, row.id));
+    }
+    picker.append(...groups.filter(group => group.childElementCount));
+    picker.onchange = () => selectProject(rows.find(row => String(row.id) === picker.value));
+    el("#project-browser").hidden = !rows.length;
+    const initial = rows.find(row => row.id === selectedProjectId) || rows.find(row => !row.completed) || rows[0];
+    if (initial) selectProject(initial);
+    else selectedProjectId = undefined;
     const count = el("#ongoing").childElementCount;
     status.textContent = count ? count + (count === 1 ? " ongoing project" : " ongoing projects") : "No ongoing projects.";
+    el("#ongoing-label").hidden = !count;
+    el("#completed-count").textContent = rows.length - count;
     el("#archive").hidden = count === rows.length;
   } catch { status.textContent = "Could not load projects. Please refresh."; }
 }
@@ -438,6 +622,95 @@ async function showSignIns(version) {
 }
 el("#refresh-signins").onclick = () => render();
 
+function addProjectDisclosure(tr, employee, canAssign, canEdit) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "employee-projects";
+  toggle.textContent = employee.character;
+  toggle.setAttribute("aria-label", "Assigned projects for " + employee.character);
+  toggle.setAttribute("aria-expanded", "false");
+  tr.cells[0].replaceChildren(toggle);
+  const detail = tr.parentElement.insertRow();
+  detail.hidden = true;
+  detail.id = "employee-projects-" + employee.id;
+  toggle.setAttribute("aria-controls", detail.id);
+  const panel = detail.insertCell();
+  panel.colSpan = canEdit ? 4 : 3;
+  panel.className = "employee-detail";
+  let request = 0;
+  async function load(message = "") {
+    const version = ++request;
+    panel.textContent = "Loading projects…";
+    try {
+      const response = await fetch("/api/projects");
+      if (response.status === 401) return signIn();
+      if (!response.ok) throw Error();
+      const {rows} = await response.json();
+      if (version !== request || !detail.isConnected) return;
+      const assigned = rows.filter(p => p.assigned?.some(m => m.id === employee.id) || p.memberId === employee.id);
+      const heading = document.createElement("strong");
+      heading.textContent = "Assigned projects";
+      const list = document.createElement("ul");
+      for (const project of assigned) {
+        const item = document.createElement("li");
+        item.textContent = project.title + (project.completed ? " (Completed)" : "");
+        list.append(item);
+      }
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      status.textContent = message;
+      panel.replaceChildren(heading, list, status);
+      if (!assigned.length) list.replaceWith("No projects assigned.");
+      if (!canAssign) return;
+      const available = rows.filter(p => !p.completed && !assigned.includes(p));
+      if (!available.length) {
+        status.textContent = (message ? message + " " : "") + "No other ongoing projects available.";
+        return;
+      }
+      const form = document.createElement("form");
+      const select = document.createElement("select");
+      select.required = true;
+      select.setAttribute("aria-label", "Choose a project for " + employee.character);
+      select.add(new Option("Choose an ongoing project", ""));
+      for (const project of available) select.add(new Option(project.title, project.id));
+      const submit = document.createElement("button");
+      submit.textContent = "Assign project";
+      form.append(select, submit);
+      panel.insertBefore(form, status);
+      form.onsubmit = async event => {
+        event.preventDefault();
+        submit.disabled = select.disabled = true;
+        try {
+          const result = await fetch("/api/projects", {
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({action:"assign", id:Number(select.value), memberId:employee.id})
+          });
+          if (result.status === 401) return signIn();
+          if (version !== request) return;
+          if (result.status === 403) {
+            form.remove();
+            status.textContent = "You no longer have permission to assign projects.";
+            return;
+          }
+          if (result.status === 409) return load("That assignment is no longer available.");
+          if (!result.ok) throw Error();
+          await load("Project assigned.");
+        } catch {
+          status.textContent = "Could not assign this project. Please try again.";
+          submit.disabled = select.disabled = false;
+        }
+      };
+    } catch {
+      if (version === request) panel.textContent = "Could not load projects. Close and reopen to retry.";
+    }
+  }
+  toggle.onclick = () => {
+    detail.hidden = !detail.hidden;
+    toggle.setAttribute("aria-expanded", String(!detail.hidden));
+    if (!detail.hidden) load();
+  };
+}
+
 async function render() {
   const version = ++revision;
   const page = location.hash === "#signins" && !el("#signins-link").hidden ? "#signins" :
@@ -448,6 +721,9 @@ async function render() {
   for (const link of document.querySelectorAll("nav a"))
     link.setAttribute("aria-current", link.hash === page ? "page" : "false");
   el("#ongoing").replaceChildren();
+  el("#project-browser").hidden = true;
+  el("#project-picker").replaceChildren();
+  el("#project-detail").replaceChildren();
   el("#completed").replaceChildren();
   el("#archive").hidden = el("#new-project").hidden = true;
   el("#roster tbody").replaceChildren();
@@ -457,7 +733,7 @@ async function render() {
   if (page === "#signins") return showSignIns(version);
   if (page === "#admin") {
     if (!el(".title-panel").hidden) return manageTitles();
-    el("#admins").open = true;
+    el("#access").open = true;
     return;
   }
   if (page === "#projects") return showProjects(version);
@@ -469,7 +745,7 @@ async function render() {
     if (version !== revision) return;
     if (response.status === 401) return signIn();
     if (!response.ok) throw Error();
-    const {rows, canEdit, canAdd, titles} = await response.json();
+    const {rows, canEdit, canAdd, canAssign, titles} = await response.json();
     if (version !== revision) return;
     titleOptions = titles ?? [];
     el("#add").hidden = !canAdd;
@@ -482,7 +758,9 @@ async function render() {
     el("#roster table").hidden = !rows.length;
     for (const row of rows) {
       const tr = el("#roster tbody").insertRow();
-      for (const value of [row.character, row.discord, row.title]) tr.insertCell().textContent = value;
+      for (const value of [row.character, row.discord, [row.title, ...(row.additionalTitles ?? [])].join(", ")])
+        tr.insertCell().textContent = value;
+      addProjectDisclosure(tr, row, canAssign, canEdit);
       if (!canEdit) continue;
       const cell = tr.insertCell();
       for (const action of ["Edit", "Remove"]) {

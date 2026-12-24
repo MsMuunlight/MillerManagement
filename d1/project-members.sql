@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS project_members (
+  projectId INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  employeeId INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  PRIMARY KEY(projectId, employeeId)
+) STRICT, WITHOUT ROWID;

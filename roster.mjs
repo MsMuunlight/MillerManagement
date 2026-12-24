@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
-import { recordSignIn, listSignIns } from './signins.mjs';
+import { recordSignIn, listSignIns, listGrants } from './signins.mjs';
 import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers } from './admins.mjs';
 import { projects } from './projects.mjs';
-import { listChanges, saveTitle, titleChange, titleList } from './titles.mjs';
+import { employeeFields, employeeRow, listChanges, saveTitle, titleChange, titleList } from './titles.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -34,19 +34,20 @@ export function openRoster(path, titles = readTitles()) {
   const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='role_grants'").get();
   const createGrants = `CREATE TABLE IF NOT EXISTS role_grants (
     discord_id TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('researcher','roster_editor','roster_add')),
+    role TEXT NOT NULL CHECK(role IN ('researcher','roster_editor','roster_add','project_assign')),
     PRIMARY KEY(discord_id,role)
   ) STRICT`;
-  if (schema && !schema.sql.includes("'roster_add'")) {
+  if (schema && !schema.sql.includes("'project_assign'")) {
     db.exec(`BEGIN IMMEDIATE;
       ALTER TABLE role_grants RENAME TO previous_grants;
       ${createGrants};
       INSERT INTO role_grants SELECT discord_id, role FROM previous_grants;
-      INSERT INTO role_grants SELECT discord_id, 'roster_add' FROM previous_grants WHERE role='roster_editor';
+      ${schema.sql.includes("'roster_add'") ? '' :
+        "INSERT INTO role_grants SELECT discord_id, 'roster_add' FROM previous_grants WHERE role='roster_editor';"}
       DROP TABLE previous_grants;
       COMMIT;`);
   } else db.exec(createGrants);
-  const grants = db.prepare('SELECT discord_id AS id, role FROM role_grants ORDER BY discord_id, role');
+  const grants = db.prepare(listGrants);
   const roles = db.prepare('SELECT role FROM role_grants WHERE discord_id=?');
   const grant = db.prepare('INSERT OR IGNORE INTO role_grants VALUES (?,?)');
   const revoke = db.prepare('DELETE FROM role_grants WHERE discord_id=? AND role=?');
@@ -81,8 +82,8 @@ export function openRoster(path, titles = readTitles()) {
       change(input) {
         const {action, id, role, roles: selected = [role]} = input ?? {};
         if (typeof id !== 'string' || !/^[1-9]\d{16,19}$/.test(id) ||
-            !Array.isArray(selected) || !selected.length || selected.length > 3 ||
-            !selected.every(value => ['researcher','roster_editor','roster_add'].includes(value)) ||
+            !Array.isArray(selected) || !selected.length || selected.length > 4 ||
+            !selected.every(value => ['researcher','roster_editor','roster_add','project_assign'].includes(value)) ||
             !['grant','revoke'].includes(action)) return 400;
         db.exec('BEGIN');
         try {
@@ -101,17 +102,15 @@ export function openRoster(path, titles = readTitles()) {
         return status;
       }
     },
-    list: () => list.all(),
+    list: () => list.all().map(employeeRow),
     close: () => db.close(),
     change(input) {
       if (!input || typeof input !== 'object') return 400;
-      const {action, id, character, discord, title} = input;
+      const {action, id} = input;
       if (action !== 'add' && (!Number.isSafeInteger(id) || id < 1)) return 400;
       if (action === 'remove') return remove.run(id).changes ? 204 : 404;
-      const values = [character, discord, title];
-      if (!values.every(v => typeof v === 'string' && v.trim() && v.length <= 100)) return 400;
-      const fields = values.map(v => v.trim());
-      if (!getTitles().includes(fields[2]) && !(action === 'edit' && current.get(id)?.title === fields[2])) return 400;
+      const fields = employeeFields(input, getTitles(), action === 'edit' ? current.get(id)?.title : undefined);
+      if (!fields) return 400;
       if (action === 'edit') return edit.run(...fields, id).changes ? 204 : 404;
       if (action !== 'add') return 400;
       add.run(...fields);

@@ -25,6 +25,21 @@ test('existing editor grants survive migration and revoked access stays revoked'
   finally { reopened.close(); unlinkSync(file); rmdirSync(dir); }
 });
 
+test('project assignments follow roster changes', t => {
+  const db = openRoster(':memory:', ['Lead']);
+  t.after(() => db.close());
+  const employee = {character:'River', discord:'river', title:'Lead'};
+  const project = {action:'add', title:'Build', description:'Repair', materials:'Wood', memberId:1};
+  assert.equal(db.projects.change(project), 400);
+  db.change({...employee, action:'add'});
+  assert.equal(db.projects.change(project), 204);
+  assert.equal(db.projects.list()[0].memberName, 'River');
+  db.change({...employee, action:'edit', id:1, character:'Brook'});
+  assert.equal(db.projects.list()[0].memberName, 'Brook');
+  db.change({action:'remove', id:1});
+  assert.equal(db.projects.list()[0].memberId, null);
+});
+
 test('employee survives database reopen', () => {
   const dir = mkdtempSync(join(tmpdir(), 'miller-test-'));
   const file = join(dir, 'test.sqlite');
@@ -100,11 +115,16 @@ test('Discord login, callback validation and logout', async t => {
   assert.equal((await visit(path)).status,401);
   assert.equal((await post(add,signed.cookie,'https://example.org')).status,403);
   assert.equal((await post({...add,title:' '})).status,400);
+  for (const key of ['character','discord'])
+    assert.equal((await post({...add,[key]:'<script>example</script>'})).status,400);
   assert.deepEqual(JSON.parse((await visit(path,signed.cookie)).body).titles,['Manager','Lead']);
   assert.equal((await post({...add,title:'Other'})).status,400);
   assert.equal((await post({...add,character:'Test\0suffix'})).status,400);
   assert.equal((await post({...add,extra:true})).status,400);
-  assert.equal((await post(add)).status,204);
+  assert.equal((await post({...add,additionalTitles:['Manager']})).status,400);
+  assert.equal((await post({...add,additionalTitles:['Unknown']})).status,400);
+  assert.equal((await post({...add,additionalTitles:['Lead']})).status,204);
+  assert.deepEqual(JSON.parse((await visit(path,signed.cookie)).body).rows[0].additionalTitles,['Lead']);
   assert.equal((await post({...add,action:'edit',id:1,title:'Lead'})).status,204);
   account = '123456789012345678';
   const second = await visit('/auth/discord');
@@ -121,7 +141,9 @@ test('Discord login, callback validation and logout', async t => {
   assert.equal((await update(project,next.cookie)).status,403);
   assert.equal((await update({...project,image:'javascript:alert(1)'})).status,400);
   assert.equal((await update({...project,materials:' '})).status,400);
-  assert.equal((await update(project)).status,204);
+  const literal = "O'Brien's notes; SELECT 42; -- draft";
+  assert.equal((await update({...project,description:literal,id:0,image:'',memberId:null})).status,204);
+  assert.equal((await projects()).rows[0].description,literal);
   assert.equal((await projects()).rows[0].image,'');
   const image = 'https://example.com/workshop.jpg';
   assert.equal((await update({...project,action:'edit',id:1,image})).status,204);
@@ -187,6 +209,14 @@ test('Discord login, callback validation and logout', async t => {
   assert.equal((await post(add,next.cookie)).status,204);
   assert.equal((await post({action:'remove',id:2},next.cookie)).status,403);
   assert.equal((await assign('researcher','revoke')).status,204);
+  const assignment = {action:'assign', id:1, memberId:2};
+  assert.equal((await update(assignment,next.cookie)).status,403);
+  assert.equal((await assign('project_assign')).status,204);
+  assert.equal((await update(assignment,next.cookie)).status,204);
+  assert.equal((await update(assignment,next.cookie)).status,409);
+  assert.equal((await update({...project,id:1,action:'edit'},next.cookie)).status,403);
+  assert.equal((await assign('project_assign','revoke')).status,204);
+  assert.equal((await update(assignment,next.cookie)).status,403);
   const deletion = {action:'delete',id:1};
   assert.equal((await update(deletion,next.cookie)).status,403);
   assert.equal((await update({action:'delete'})).status,400);

@@ -1,3 +1,20 @@
+// Titles are single-line values. Existing single-title records need no migration.
+export function employeeRow(row) {
+  const [title, ...additionalTitles] = row.title.split('\n');
+  return {...row, title, additionalTitles};
+}
+
+export function employeeFields(input, available, previous = '') {
+  const {character, discord, title, additionalTitles = []} = input;
+  if (!Array.isArray(additionalTitles)) return null;
+  const values = [character, discord, title, ...additionalTitles];
+  if (!values.every(v => typeof v === 'string' && v.trim() && v.length <= 100 && !/[\x00-\x1f\x7f]/.test(v))) return null;
+  const [name, handle, ...titles] = values.map(v => v.trim());
+  const allowed = new Set([...available, ...previous.split('\n')]);
+  if (new Set(titles).size !== titles.length || !titles.every(t => allowed.has(t))) return null;
+  return [name, handle, titles.join('\n')];
+}
+
 export const listChanges = 'SELECT name,title,active FROM roster_title_changes ORDER BY rowid';
 export const saveTitle = `INSERT INTO roster_title_changes(name,title,active) VALUES (?,?,?)
   ON CONFLICT(name) DO UPDATE SET title=excluded.title, active=excluded.active`;
