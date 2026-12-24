@@ -254,14 +254,35 @@ function edit(row, discord = "") {
   selection = row;
   el("#heading").textContent = row ? "Edit employee" : "Add employee";
   el("#problem").textContent = "";
-  for (const field of editor.querySelectorAll("input")) field.value = row?.[field.name] ?? "";
+  for (const field of editor.querySelectorAll("input[name]")) field.value = row?.[field.name] ?? "";
   if (!row) editor.elements.namedItem("discord").value = discord;
   const select = editor.elements.namedItem("title");
-  select.replaceChildren(new Option("Select a title", ""));
-  for (const title of titleOptions) select.add(new Option(title, title));
-  if (row && !titleOptions.includes(row.title))
-    select.add(new Option(row.title + " (current only)", row.title));
+  select.replaceChildren(new Option("Select a role", ""));
+  const extras = row?.additionalTitles ?? [];
+  const roles = new Set([...titleOptions, ...(row ? [row.title, ...extras] : [])]);
+  const choices = el("#extra-roles div");
+  choices.replaceChildren();
+  for (const title of roles) {
+    const label = titleOptions.includes(title) ? title : title + " (current only)";
+    select.add(new Option(label, title));
+    const item = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = title;
+    box.checked = extras.includes(title);
+    item.append(box, label);
+    choices.append(item);
+  }
   select.value = row?.title ?? "";
+  function updateRoles() {
+    el("#extra-roles").hidden = roles.size < 2 || !select.value;
+    for (const box of choices.querySelectorAll("input")) {
+      box.parentElement.hidden = box.value === select.value;
+      if (box.parentElement.hidden) box.checked = false;
+    }
+  }
+  select.onchange = updateRoles;
+  updateRoles();
   dialog.showModal();
 }
 
@@ -284,7 +305,10 @@ editor.onsubmit = async event => {
   const button = editor.querySelector("button:last-child");
   button.disabled = true;
   try {
-    await save({...Object.fromEntries(new FormData(editor)), action: selection ? "edit" : "add", id: selection?.id});
+    const fields = Object.fromEntries(new FormData(editor));
+    const extras = [...editor.querySelectorAll("#extra-roles input:checked")].map(box => box.value);
+    if (extras.length || selection?.additionalTitles?.length) fields.additionalTitles = extras;
+    await save({...fields, action: selection ? "edit" : "add", id: selection?.id});
     dialog.close();
   } catch (error) { el("#problem").textContent = error.message; }
   finally { button.disabled = false; }
@@ -734,7 +758,8 @@ async function render() {
     el("#roster table").hidden = !rows.length;
     for (const row of rows) {
       const tr = el("#roster tbody").insertRow();
-      for (const value of [row.character, row.discord, row.title]) tr.insertCell().textContent = value;
+      for (const value of [row.character, row.discord, [row.title, ...(row.additionalTitles ?? [])].join(", ")])
+        tr.insertCell().textContent = value;
       addProjectDisclosure(tr, row, canAssign, canEdit);
       if (!canEdit) continue;
       const cell = tr.insertCell();

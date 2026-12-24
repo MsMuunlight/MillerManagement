@@ -144,6 +144,10 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 #grant label:first-child { flex-basis: 100%; }
 #grant input[name="id"] { display: block; max-width: 32rem; margin-top: .3rem; }
 #grant button { flex-shrink: 0; }
+#extra-roles { margin: 1rem 0; border: 1px solid var(--line); border-radius: .6rem; }
+#extra-roles div { max-height: 12rem; overflow: auto; }
+#extra-roles label:not([hidden]) { display: flex; align-items: center; gap: .6rem; margin: 0; padding: .45rem; cursor: pointer; overflow-wrap: anywhere; }
+#extra-roles input { width: 1.1rem; height: 1.1rem; flex: none; accent-color: var(--red); }
 #grant input[type="checkbox"] { width: 1.1rem; height: 1.1rem; vertical-align: middle; accent-color: var(--red); }
 #permission-table :is(th, td) { padding-inline: clamp(.45rem, 1vw, 1rem); }
 #permission-table th:not(:first-child) { text-align: center; }
