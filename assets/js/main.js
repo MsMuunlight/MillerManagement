@@ -18,12 +18,15 @@ async function showSession() {
     const response = await fetch("/api/session");
     if (response.status === 401) return signIn();
     if (!response.ok) throw Error();
-    const { user, remaining, admin, owner, canRevoke } = await response.json();
+    const { user, remaining, admin, owner, canRevoke, notes } = await response.json();
     const changed = isAdmin !== Boolean(admin) || isOwner !== Boolean(owner) ||
       canRevokeAdmins !== Boolean(owner || canRevoke);
     isAdmin = Boolean(admin);
     isOwner = Boolean(owner);
     canRevokeAdmins = Boolean(owner || canRevoke);
+    el("#notes-link").hidden = !admin && !notes?.canView;
+    if (!el("#notes").hidden && (el("#notes-link").hidden ||
+        (!el("#new-note").hidden && !admin && !notes?.canEdit) || changed)) render();
     el("#delegation").hidden = !owner;
     el("#grant").hidden = !admin;
     el(".title-panel").hidden = !admin;
@@ -321,6 +324,7 @@ const projectForm = el("#project-form");
 function closeDialogs() {
   dialog.close();
   projectDialog.close();
+  el("#note-dialog").close();
 }
 
 const memberPicker = el("#member-picker");
@@ -350,7 +354,9 @@ memberPicker.onchange = () => {
   showAssignments();
 };
 
-function openProject(row) {
+function openProject(row, detailsOnly = false) {
+  memberPicker.closest("label").hidden = el("#assigned-members").hidden = detailsOnly;
+  memberPicker.disabled = detailsOnly;
   el("#project-heading").textContent = row ? "Edit project" : "Add project";
   el("#project-error").textContent = "";
   projectForm.dataset.id = row?.id ?? "";
@@ -370,6 +376,8 @@ async function changeProject(data) {
     method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(data)
   });
   if (response.status === 401) return signIn();
+  if (data.action === "edit" && response.status === 403)
+    throw Error("You no longer have permission to edit this project. Refresh the page.");
   if (data.action === "assign" && !response.ok) {
     if (response.status === 403) throw Error("You no longer have permission to assign employees.");
     if (response.status === 409) throw Error("That assignment is no longer available. Refresh the project.");
@@ -398,7 +406,7 @@ projectForm.onsubmit = async event => {
   submit.disabled = true;
   try {
     const fields = Object.fromEntries(new FormData(projectForm));
-    fields.memberIds = [...selectedMembers];
+    if (!memberPicker.disabled) fields.memberIds = [...selectedMembers];
     await changeProject({...fields, id, action: id ? "edit" : "add"});
     projectDialog.close();
   } catch (error) { el("#project-error").textContent = error.message; }
@@ -407,7 +415,11 @@ projectForm.onsubmit = async event => {
 
 let selectedProjectId;
 
-function projectCard(row, canEdit, canAssign, members) {
+function materialLines(row) {
+  return row.materials.split("\n").map(s => s.trim()).filter(Boolean);
+}
+
+function projectCard(row, canEdit, canAssign, members, canAdd) {
   const card = document.createElement("article");
   function append(parent, tag, text = "") {
     const node = document.createElement(tag);
@@ -488,10 +500,38 @@ function projectCard(row, canEdit, canAssign, members) {
       }
     };
   }
-  for (const line of row.materials.split("\n")) if (line.trim()) append(list, "li", line.trim());
-  if (canEdit) {
+  list.className = "material-list";
+  materialLines(row).forEach((line, index) => {
+    const item = append(list, "li");
+    append(item, "span", line);
+    const previous = row.materialStates?.[index] || "needed";
+    const labels = {needed:"Needed", requested:"Requested from Logistics", gathered:"✓ Gathered"};
+    const actions = {needed:"Mark needed", requested:"Request from Logistics", gathered:"Mark gathered"};
+    append(item, "small", labels[previous]).className = previous;
+    if (row.completed) return;
+    const manage = canEdit || canAssign;
+    if (!manage && (!(canAdd || row.canEditDetails) || previous === "gathered")) return;
+    for (const state of Object.keys(actions)) {
+      if (state === previous || (state === "gathered" && !manage) ||
+          (previous === "gathered" && state === "requested")) continue;
+      const button = append(item, "button", actions[state]);
+      button.setAttribute("aria-label", actions[state] + " — " + line);
+      button.onclick = async () => {
+        const controls = item.querySelectorAll("button");
+        controls.forEach(b => b.disabled = true);
+        try {
+          await changeProject({action:"material", id:row.id, materials:row.materials, index, previous, state});
+        } catch {
+          el("#project-status").textContent = "Could not update this material. Refresh to check its status and your access.";
+          controls.forEach(b => b.disabled = false);
+        }
+      };
+    }
+  });
+  if (canEdit || row.canEditDetails) {
     const controls = append(card, "footer");
-    append(controls, "button", "Edit").onclick = () => openProject(row);
+    append(controls, "button", "Edit").onclick = () => openProject(row, !canEdit);
+    if (!canEdit) return card;
     const toggle = append(controls, "button", row.completed ? "Reopen" : "Mark complete");
     toggle.onclick = async () => {
       toggle.disabled = true;
@@ -539,7 +579,7 @@ async function showProjects(version) {
       buttons.get(row.id).setAttribute("aria-current", "true");
       picker.value = String(row.id);
       if (row.completed) el("#archive").open = true;
-      el("#project-detail").replaceChildren(projectCard(row, canEdit, canAssign, members));
+      el("#project-detail").replaceChildren(projectCard(row, canEdit, canAssign, members, canAdd));
     }
     for (const row of rows) {
       const button = document.createElement("button");
@@ -549,6 +589,24 @@ async function showProjects(version) {
       el(row.completed ? "#completed" : "#ongoing").append(button);
       groups[row.completed ? 1 : 0].append(new Option(row.title, row.id));
     }
+    const queue = el("#logistics div");
+    for (const row of rows) {
+      if (row.completed) continue;
+      materialLines(row).forEach((line, index) => {
+        if (row.materialStates?.[index] !== "requested") return;
+        const button = document.createElement("button");
+        button.textContent = row.title + " — " + line;
+        button.onclick = () => {
+          selectProject(row);
+          const item = el(".material-list").children[index];
+          item.tabIndex = -1;
+          item.focus();
+        };
+        queue.append(button);
+      });
+    }
+    el("#logistics summary").textContent = "Logistics requests (" + queue.childElementCount + ")";
+    el("#logistics").hidden = !queue.childElementCount;
     picker.append(...groups.filter(group => group.childElementCount));
     picker.onchange = () => selectProject(rows.find(row => String(row.id) === picker.value));
     el("#project-browser").hidden = !rows.length;
@@ -713,13 +771,16 @@ function addProjectDisclosure(tr, employee, canAssign, canEdit) {
 
 async function render() {
   const version = ++revision;
-  const page = location.hash === "#signins" && !el("#signins-link").hidden ? "#signins" :
+  const page = location.hash === "#notes" && !el("#notes-link").hidden ? "#notes" :
+    location.hash === "#signins" && !el("#signins-link").hidden ? "#signins" :
     location.hash === "#admin" && !el("#admin-link").hidden ? "#admin" :
     location.hash === "#roster" ? "#roster" : "#projects";
   for (const section of document.querySelectorAll("main section"))
     section.hidden = "#" + section.id !== page;
   for (const link of document.querySelectorAll("nav a"))
     link.setAttribute("aria-current", link.hash === page ? "page" : "false");
+  el("#logistics").hidden = true;
+  el("#logistics div").replaceChildren();
   el("#ongoing").replaceChildren();
   el("#project-browser").hidden = true;
   el("#project-picker").replaceChildren();
@@ -730,6 +791,13 @@ async function render() {
   el("#roster table").hidden = el("#add").hidden = true;
   el("#signins tbody").replaceChildren();
   el("#signins table").hidden = true;
+  el("#note-dialog").close();
+  el("#note-form").reset();
+  el("#note-form").onsubmit = el("#new-note").onclick = el("#note-picker").onchange = null;
+  for (const selector of ["#active-notes","#past-notes","#note-picker","#note-detail"])
+    el(selector).replaceChildren();
+  el("#note-browser").hidden = el("#new-note").hidden = true;
+  if (page === "#notes") return showNotes(version);
   if (page === "#signins") return showSignIns(version);
   if (page === "#admin") {
     if (!el(".title-panel").hidden) return manageTitles();
@@ -788,3 +856,115 @@ window.addEventListener("hashchange", () => { closeDialogs(); render(); window.s
 window.addEventListener("pagehide", () => { document.body.hidden = true; closeDialogs(); });
 window.addEventListener("pageshow", showSession);
 window.addEventListener("focus", showSession);
+
+let selectedNoteId;
+async function showNotes(version) {
+  const status = el("#note-status");
+  const editor = el("#note-dialog");
+  const form = el("#note-form");
+  const picker = el("#note-picker");
+  status.textContent = "Loading notes…";
+  try {
+    const response = await fetch("/api/notes");
+    if (version !== revision) return;
+    if (response.status === 401) return signIn();
+    if (response.status === 403) {
+      el("#notes-link").hidden = true;
+      return render();
+    }
+    if (!response.ok) throw Error();
+    const {rows, canEdit, canDelete} = await response.json();
+    if (version !== revision) return;
+    async function saveNote(change) {
+      const feedback = editor.open ? el("#note-error") : status;
+      feedback.textContent = "Saving…";
+      form.inert = true;
+      try {
+        const result = await fetch("/api/notes", {
+          method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(change)
+        });
+        if (version !== revision) return;
+        if (result.status === 401) return signIn();
+        if (result.status === 409) {
+          feedback.textContent = "Someone changed or deleted this note. Copy any draft, then refresh to see the latest version.";
+          return;
+        }
+        if (result.status === 403) return showSession();
+        if (!result.ok) throw Error();
+        if (change.action === "add") selectedNoteId = (await result.json()).id;
+        return render();
+      } catch {
+        feedback.textContent = "Could not confirm the save. Copy any draft and refresh before retrying.";
+      } finally { form.inert = false; }
+    }
+    function openNote(row) {
+      el("#note-heading").textContent = row ? "Edit note" : "Add note";
+      el("#note-title").value = row?.title ?? "";
+      el("#note-body").value = row?.description ?? "";
+      el("#note-error").textContent = "";
+      el("#cancel-note").onclick = () => editor.close();
+      form.onsubmit = event => {
+        event.preventDefault();
+        const title = el("#note-title").value.trim();
+        const description = el("#note-body").value;
+        if (!title || !description.trim()) {
+          el("#note-error").textContent = "Enter a title and note.";
+          return;
+        }
+        saveNote({action:row ? "edit" : "add", id:row?.id, version:row?.version, title, description});
+      };
+      editor.showModal();
+    }
+    el("#new-note").hidden = !canEdit;
+    el("#new-note").onclick = () => openNote();
+    status.textContent = rows.length ? rows.length + (rows.length === 1 ? " note" : " notes") : "No research notes yet.";
+    if (!rows.length) return;
+    const groups = ["Active notes","Archived notes"].map(label => {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      return group;
+    });
+    const buttons = new Map();
+    function select(row) {
+      buttons.get(selectedNoteId)?.removeAttribute("aria-current");
+      selectedNoteId = row.id;
+      buttons.get(row.id).setAttribute("aria-current","true");
+      picker.value = String(row.id);
+      if (row.archived) el("#note-archive").open = true;
+      const card = document.createElement("article");
+      const heading = document.createElement("h3");
+      heading.textContent = row.title;
+      const body = document.createElement("p");
+      body.textContent = row.description;
+      card.append(heading,body);
+      if (canEdit) {
+        const footer = document.createElement("footer");
+        card.append(footer);
+        for (const label of ["Edit", row.archived ? "Restore" : "Archive", ...(canDelete ? ["Delete"] : [])]) {
+          const button = document.createElement("button");
+          button.textContent = label;
+          button.onclick = () => {
+            if (label === "Edit") return openNote(row);
+            if (label === "Delete" && !confirm("Permanently delete " + row.title + "?")) return;
+            saveNote({action:label.toLowerCase(),id:row.id,version:row.version});
+          };
+          footer.append(button);
+        }
+      }
+      el("#note-detail").replaceChildren(card);
+    }
+    for (const row of rows) {
+      const button = document.createElement("button");
+      button.textContent = row.title;
+      button.onclick = () => select(row);
+      buttons.set(row.id,button);
+      el(row.archived ? "#past-notes" : "#active-notes").append(button);
+      groups[row.archived].append(new Option(row.title,row.id));
+    }
+    el("#note-archive").hidden = !groups[1].childElementCount;
+    picker.append(...groups.filter(group => group.childElementCount));
+    picker.onchange = () => select(rows.find(row => row.id === Number(picker.value)));
+    el("#note-browser").hidden = false;
+    select(rows.find(row => row.id === selectedNoteId) ?? rows[0]);
+  } catch { status.textContent = "Could not load research notes. Refresh to retry."; }
+}

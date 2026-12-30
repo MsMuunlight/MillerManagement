@@ -188,19 +188,19 @@ textarea { resize: vertical; display: block; }
 #project-error { color: var(--rose); }
 #dismiss, article footer button:first-child { color: var(--ink); background: var(--line); }
 #projects { font-size: 1rem; }
-#project-browser:not([hidden]) {
+:is(#project-browser, #note-browser):not([hidden]) {
   display: grid;
   grid-template-columns: 25% minmax(0, 1fr);
   align-items: start;
   gap: 1.25rem;
 }
-#project-browser aside {
+:is(#project-browser, #note-browser) aside {
   max-height: 70vh;
   overflow-y: auto;
   padding-right: .75rem;
   border-right: 1px solid var(--line);
 }
-#project-browser aside button {
+:is(#project-browser, #note-browser) aside button {
   width: 100%;
   text-align: left;
   padding: .75rem .9rem;
@@ -208,14 +208,14 @@ textarea { resize: vertical; display: block; }
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-#project-browser aside button:hover { background: var(--panel); }
-#project-browser aside button[aria-current] {
+:is(#project-browser, #note-browser) aside button:hover { background: var(--panel); }
+:is(#project-browser, #note-browser) aside button[aria-current] {
   background: #432127;
   box-shadow: inset 3px 0 var(--rose);
   color: var(--rose);
 }
-#project-picker { display: none; }
-#projects article {
+:is(#project-picker, #note-picker) { display: none; }
+#projects article, #notes article {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
@@ -243,23 +243,23 @@ article img { display: block; width: 100%; max-height: 20rem; object-fit: contai
 article footer { display: flex; flex-wrap: wrap; gap: .5rem; }
 .delete-project { margin-left: auto; background: #432127; color: var(--rose); }
 article button, #project-form button { padding: .65rem .9rem; }
-#ongoing-label { padding: .65rem .9rem; color: var(--rose); font-weight: 600; }
-#archive {
+#ongoing-label, #note-label { padding: .65rem .9rem; color: var(--rose); font-weight: 600; }
+:is(#archive, #note-archive) {
   margin-top: 1.25rem; border: 1px solid #42665b; border-radius: .7rem;
   background: #162522; overflow: hidden;
 }
-#archive summary { cursor: pointer; color: #b2e7cf; font-weight: 600; padding: .9rem; }
-#archive[open] summary { border-bottom: 1px solid #42665b; }
+:is(#archive, #note-archive) summary { cursor: pointer; color: #b2e7cf; font-weight: 600; padding: .9rem; }
+:is(#archive, #note-archive)[open] summary { border-bottom: 1px solid #42665b; }
 #completed-count { display: inline-block; padding: .08rem .5rem; background: #2c4940; border-radius: 1rem; }
-#project-browser #completed button[aria-current] {
+:is(#project-browser, #note-browser) #completed button[aria-current] {
   background: #29483f; color: #ccf6e4; box-shadow: inset 3px 0 #85d7b7;
 }
 .project-state { font: 600 .85rem system-ui, sans-serif; padding: .3rem .75rem; border-radius: 1rem; color: var(--rose); background: #432127; }
 .project-state.finished { color: #b2e7cf; background: #234138; }
 @media (max-width: 46rem) {
-  #project-browser:not([hidden]), article > div { grid-template-columns: minmax(0, 1fr); }
-  #project-browser aside { display: none; }
-  #project-picker { display: block; width: 100%; min-width: 0; }
+  :is(#project-browser, #note-browser):not([hidden]), article > div { grid-template-columns: minmax(0, 1fr); }
+  :is(#project-browser, #note-browser) aside { display: none; }
+  :is(#project-picker, #note-picker) { display: block; width: 100%; min-width: 0; }
 }
 
 body.login {
@@ -309,7 +309,7 @@ input, select, textarea { background: var(--ground); color: var(--ink); }
   #sign-out button { font-size: .875rem; }
 }
 
-#assigned-members { display: flex; flex-wrap: wrap; gap: .4rem; }
+#assigned-members:not([hidden]) { display: flex; flex-wrap: wrap; gap: .4rem; }
 #project-form #assigned-members button {
   padding: .35rem .65rem;
   background: var(--ground);
@@ -341,3 +341,17 @@ article .assign-employee { padding: .45rem .7rem; font-size: .85rem; margin-bott
 article .employee-picker:not([hidden]) { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 .employee-picker select { flex: 1 1 12rem; min-width: 0; }
 .employee-picker span:not(:empty) { width: 100%; font-size: .9rem; }
+
+#logistics { margin: 1rem 0; padding: .85rem; border: 1px solid var(--line); border-radius: .75rem; }
+#logistics summary { cursor: pointer; color: var(--rose); font-weight: 700; }
+#logistics div, .material-list li { display: flex; gap: .45rem; flex-wrap: wrap; align-items: center; padding-top: .65rem; }
+#logistics button, .material-list button { font-size: .85rem; padding: .45rem .65rem; overflow-wrap: anywhere; }
+.material-list { padding: 0; list-style: none; }
+.material-list li + li { border-top: 1px solid var(--line); margin-top: .7rem; }
+.material-list span { font-weight: 600; overflow-wrap: anywhere; }
+.material-list small { color: var(--ink); background: var(--line); padding: .2rem .5rem; border-radius: 1rem; }
+.material-list .requested { background: #ffebbd; color: #704109; }
+.material-list .gathered { background: #d7f3e5; color: #145637; }
+
+#note-dialog { width: min(94%, 48rem); }
+#note-body, #note-detail p { line-height: 1.6; }
