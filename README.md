@@ -66,3 +66,21 @@ SQLite stores records in data/roster.sqlite on this computer. Stop the server be
 Apply d1/project-assign.sql to existing D1 databases after the project member migrations. It preserves existing grants. Local SQLite upgrades automatically.
 
 Expand the chevron beside a character to see their projects. Administrators and accounts granted “Assign employees to projects” can add employees to ongoing projects from the roster or the Assignees section of project details. This permission does not grant project editing, project creation, or roster editing.
+
+### Editing assigned projects
+
+Enter the person’s numeric Discord user ID in the roster’s Discord name or ID field. Names alone do not grant access. Anyone assigned through that roster entry can open the project and select Edit to update its title, description, materials and image. Removing the assignment revokes this access immediately. Assignment management, status changes and deletion keep their existing permissions.
+
+### Project materials
+
+Apply d1/material-states.sql once to existing D1 databases before deploying the Worker. Fresh databases use d1/schema.sql. Local SQLite upgrades automatically.
+
+Each nonblank line starts as Needed. Researchers and assigned employees can request materials or cancel pending requests. Project assigners and admins can also mark items gathered or return them to Needed. The Projects tab lists pending Logistics requests across ongoing projects. Requests stay in the app. Reordering preserves status by trimmed text and occurrence number. Changing a quantity or name creates a new item.
+
+## Research Notes
+
+For existing D1 databases, apply `d1/notes.sql` once before deploying the updated Worker and frontend. Fresh installs use the updated schema. Local SQLite upgrades on startup.
+
+In Admin → Manage access, grant **View research notes** for read-only access or **View and edit research notes** to create, edit, archive and restore shared notes. Admins can also delete. Both grants cover all active and archived notes. Revoke both to remove access entirely. Project and roster permissions are independent.
+
+Notes are plain text (150-character title and 25,000-character body). If another contributor saves first, copy your draft before refreshing to merge their changes.

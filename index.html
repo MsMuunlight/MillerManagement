@@ -15,6 +15,7 @@
       </a>
       <nav aria-label="Main">
         <a href="#projects">Projects</a>
+        <a hidden id="notes-link" href="#notes">Research Notes</a>
         <a href="#roster">Roster</a>
         <a hidden id="signins-link" href="#signins">Signed-in Users</a>
         <a hidden id="admin-link" href="#admin">Admin</a>
@@ -55,6 +56,8 @@
           <label><input type="checkbox" name="permission" value="roster_add"> Add employees to the roster</label>
           <label><input type="checkbox" name="permission" value="roster_editor"> Edit and remove employees</label>
           <label><input type="checkbox" name="permission" value="project_assign"> Assign employees to projects</label>
+          <label><input type="checkbox" name="permission" value="notes_view"> View research notes</label>
+          <label><input type="checkbox" name="permission" value="notes_edit"> View and edit research notes</label>
           <datalist id="known-accounts"></datalist>
           <label><input type="checkbox" name="permission" value="administrator"> Administrator</label>
           <label hidden id="delegation"><input type="checkbox" name="permission" value="revoker"> Remove admins</label>
@@ -78,10 +81,34 @@
         <p role="status" id="notice"></p>
         <div class="scroll">
           <table hidden aria-label="Miller employees">
-            <thead><tr><th>Character name</th><th>Discord name</th><th>Roles</th><th hidden id="actions">Actions</th></tr></thead>
+            <thead><tr><th>Character name</th><th>Discord name or ID</th><th>Roles</th><th hidden id="actions">Actions</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
+      </section>
+      <section hidden id="notes">
+        <div class="label">Miller Management</div>
+        <header><h2>Research Notes</h2><button hidden id="new-note">+ Add note</button></header>
+        <p role="status" id="note-status"></p>
+        <div hidden id="note-browser">
+          <aside aria-label="Research notes">
+            <div id="note-label">Active notes</div>
+            <div id="active-notes"></div>
+            <details id="note-archive"><summary>Archived notes</summary><div id="past-notes"></div></details>
+          </aside>
+          <select id="note-picker" aria-label="Choose note"></select>
+          <div id="note-detail" aria-live="polite"></div>
+        </div>
+        <dialog id="note-dialog" aria-labelledby="note-heading">
+          <form id="note-form">
+            <h2 id="note-heading"></h2>
+            <label>Title<input id="note-title" required maxlength="150"></label>
+            <label>Notes<textarea id="note-body" required rows="14" maxlength="25000"></textarea></label>
+            <p role="status" id="note-error"></p>
+            <button type="button" id="cancel-note">Cancel</button>
+            <button>Save note</button>
+          </form>
+        </dialog>
       </section>
       <section hidden id="projects">
         <div class="label">Miller Management</div>
@@ -90,6 +117,7 @@
           <button hidden id="new-project">+ Add project</button>
         </header>
         <p role="status" id="project-status"></p>
+        <details hidden id="logistics"><summary></summary><div></div></details>
         <div hidden id="project-browser">
           <aside aria-label="Project list">
             <div id="ongoing-label">Ongoing projects</div>
@@ -122,7 +150,8 @@
       <form id="editor">
         <h3 id="heading"></h3>
         <label>Character name<input name="character" required maxlength="100" pattern="[^&lt;&gt;]+" title="Names cannot contain angle brackets."></label>
-        <label>Discord name<input name="discord" required maxlength="100" pattern="[^&lt;&gt;]+" title="Names cannot contain angle brackets."></label>
+        <label>Discord name or ID<input name="discord" required maxlength="100" pattern="[^&lt;&gt;]+" title="Names cannot contain angle brackets."></label>
+        <small>Use the numeric Discord user ID to let this person edit assigned projects.</small>
         <label>Primary role<select name="title" required></select></label>
         <fieldset id="extra-roles" hidden>
           <legend>Additional roles</legend>
@@ -136,11 +165,11 @@
     <dialog id="project-dialog" aria-labelledby="project-heading">
       <form id="project-form">
         <h3 id="project-heading">Add project</h3>
-        <label>Title<input name="title" required maxlength="120"></label>
+        <label>Title<input name="title" required maxlength="200"></label>
         <label>Assigned members<select id="member-picker"><option value="">Add a roster member…</option></select></label>
         <div id="assigned-members" aria-live="polite"></div>
-        <label>Description<textarea name="description" required rows="4" maxlength="4000"></textarea></label>
-        <label>Needed materials<textarea name="materials" required rows="4" maxlength="4000" placeholder="One material per line, including quantity"></textarea></label>
+        <label>Description<textarea name="description" required rows="4" maxlength="10000"></textarea></label>
+        <label>Needed materials<textarea name="materials" required rows="4" maxlength="10000" placeholder="One material per line, including quantity"></textarea></label>
         <label>Image URL (optional)<input type="url" name="image" maxlength="2048" placeholder="https://example.com/image.jpg"></label>
         <p role="alert" id="project-error"></p>
         <button type="button" id="dismiss">Cancel</button>

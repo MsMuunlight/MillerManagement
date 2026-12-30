@@ -25,6 +25,22 @@ test('existing editor grants survive migration and revoked access stays revoked'
   finally { reopened.close(); unlinkSync(file); rmdirSync(dir); }
 });
 
+test('primary assignee can edit details until the roster account changes', t => {
+  const db = openRoster(':memory:', ['Lead']);
+  t.after(() => db.close());
+  const discord = '222222222222222222';
+  const employee = {character:'River', discord, title:'Lead'};
+  db.change({...employee, action:'add'});
+  const details = {title:'Build', description:'Repair', materials:'Wood'};
+  db.projects.change({...details, action:'add', memberId:1});
+  const edit = {...details, action:'edit', id:1, title:'Updated'};
+  assert.equal(db.projects.list(discord)[0].canEditDetails, 1);
+  assert.equal(db.projects.change(edit, discord), 204);
+  assert.equal(db.projects.list()[0].memberId, 1);
+  db.change({...employee, action:'edit', id:1, discord:'river'});
+  assert.equal(db.projects.change(edit, discord), 403);
+});
+
 test('project assignments follow roster changes', t => {
   const db = openRoster(':memory:', ['Lead']);
   t.after(() => db.close());
@@ -145,6 +161,14 @@ test('Discord login, callback validation and logout', async t => {
   assert.equal((await update({...project,description:literal,id:0,image:'',memberId:null})).status,204);
   assert.equal((await projects()).rows[0].description,literal);
   assert.equal((await projects()).rows[0].image,'');
+  const longProject = {action:'edit', id:1, title:'T'.repeat(200),
+    description:'"'.repeat(10000), materials:'\\'.repeat(10000)};
+  assert.equal((await update(longProject)).status,204);
+  assert.equal((await projects()).rows[0].description,longProject.description);
+  assert.equal((await update({action:'material',id:1,index:0,materials:longProject.materials,
+    previous:'needed',state:'requested'})).status,204);
+  for (const field of ['title','description','materials'])
+    assert.equal((await update({...longProject,[field]:longProject[field]+'x'})).status,400);
   const image = 'https://example.com/workshop.jpg';
   assert.equal((await update({...project,action:'edit',id:1,image})).status,204);
   assert.equal((await projects()).rows[0].image,image);
@@ -191,6 +215,17 @@ test('Discord login, callback validation and logout', async t => {
   assert.equal((await titleChange('remove','Assistant')).status,204);
   assert.equal((await assign('researcher','grant',next.cookie)).status,403);
   assert.equal((await assign('admin')).status,400);
+  const noteRequest = data => visit('/api/notes',next.cookie,data ? 'POST' : 'GET',undefined,data);
+  assert.equal((await noteRequest()).status,403);
+  await assign('notes_edit');
+  const created = await noteRequest({action:'add',title:'Field notes',description:'First'});
+  assert.equal(created.status,201);
+  const noteEdit = {action:'edit',id:JSON.parse(created.body).id,version:1,title:'Field notes',description:'Second'};
+  assert.equal((await noteRequest(noteEdit)).status,204);
+  assert.equal((await noteRequest(noteEdit)).status,409);
+  assert.equal(JSON.parse((await noteRequest()).body).rows[0].description,'Second');
+  await assign('notes_edit','revoke');
+  assert.equal((await noteRequest()).status,403);
   assert.equal((await assign('researcher')).status,204);
   assert.equal((await projects()).canAdd,true);
   assert.equal((await projects()).canEdit,false);
@@ -247,4 +282,23 @@ test('Discord login, callback validation and logout', async t => {
   const state = new URL(retry.location).searchParams.get('state');
   assert.equal((await visit('/auth/discord/callback?error=access_denied&state='+state,retry.cookie)).location,'/?error=cancelled');
   assert.equal(calls,4);
+});
+
+test('material requests survive reordering and reject stale or archived updates', t => {
+  const db = openRoster(':memory:', ['Lead']);
+  t.after(() => db.close());
+  const fields = {title:'Bridge',description:'Repair',materials:'Wood\nNails\nWood'};
+  const {change,list} = db.projects;
+  assert.equal(change({...fields,action:'add'}),204);
+  const request = {action:'material',id:1,index:2,materials:fields.materials,previous:'needed',state:'requested'};
+  assert.equal(change(request,'unassigned'),403);
+  assert.equal(change(request),204);
+  assert.equal(change(request),409);
+  assert.deepEqual(list()[0].materialStates,['needed','needed','requested']);
+  const materials = 'Wood\nWood\nNails';
+  assert.equal(change({...fields,action:'edit',id:1,materials}),204);
+  assert.deepEqual(list()[0].materialStates,['needed','requested','needed']);
+  assert.equal(change({...request,materials,index:1,previous:'requested',state:'gathered'}),204);
+  assert.equal(change({action:'complete',id:1}),204);
+  assert.equal(change({...request,materials,index:1,previous:'gathered',state:'needed'}),409);
 });

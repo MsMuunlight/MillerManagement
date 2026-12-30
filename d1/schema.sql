@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS projects (
   title TEXT NOT NULL,
   description TEXT NOT NULL,
   materials TEXT NOT NULL,
+  materialStates TEXT NOT NULL DEFAULT '{}',
   image TEXT NOT NULL DEFAULT '',
   memberId INTEGER REFERENCES employees(id) ON DELETE SET NULL,
   completed INTEGER NOT NULL DEFAULT 0
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE TABLE IF NOT EXISTS role_grants (
   discord_id TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN ('researcher','roster_editor','roster_add','project_assign')),
+  role TEXT NOT NULL CHECK(role IN ('researcher','roster_editor','roster_add','project_assign','notes_view','notes_edit')),
   PRIMARY KEY(discord_id,role)
 ) STRICT;
 
@@ -26,3 +27,10 @@ CREATE TABLE IF NOT EXISTS project_members (
   employeeId INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
   PRIMARY KEY(projectId, employeeId)
 ) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL, description TEXT NOT NULL,
+  archived INTEGER NOT NULL DEFAULT 0,
+  version INTEGER NOT NULL DEFAULT 1
+) STRICT;

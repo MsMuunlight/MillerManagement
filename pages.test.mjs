@@ -75,7 +75,7 @@ test('Projects verifies identity, controls admin visibility and expires the sess
   assert.equal($('#access').hidden, false);
   assert.equal($('nav [aria-current=page]').hash, '#projects');
   assert.equal($('#home'),null);
-  assert.deepEqual(p.all('nav a').map(link=>link.textContent),['Projects','Roster','Signed-in Users','Admin']);
+  assert.deepEqual(p.all('nav a').map(link=>link.textContent),['Projects','Research Notes','Roster','Signed-in Users','Admin']);
   assert.equal($('#sign-out').method, 'post');
   assert.equal($('#sign-out').getAttribute('action'), '/logout');
   p.data.session.admin = false;
@@ -308,7 +308,7 @@ test('permissions group by ID with signed-in names and inline grants', async t =
   assert.equal(p.$('#grants th').firstChild.textContent, account.name);
   assert.equal(p.$('#grants th b'), null);
   assert.deepEqual(p.all('#grants small').map(el => el.textContent), ['@alex', id]);
-  assert.deepEqual(p.all('#grants tr:first-child button').map(el => el.textContent), ['Revoke','Grant','Revoke','Grant','Grant']);
+  assert.deepEqual(p.all('#grants tr:first-child button').map(el => el.textContent), ['Revoke','Grant','Revoke','Grant','Grant','Grant','Grant']);
   await p.click('#grants tr:first-child td:nth-child(3) button');
   assert.deepEqual(p.posts.at(-1), ['/api/access',{action:'grant',id,roles:['roster_add']}]);
 });
@@ -384,7 +384,7 @@ test('saved project text stays literal and untrusted links are omitted', async t
     picker.value = String(row.id);
     picker.onchange();
     assert.equal(p.$('article h3').textContent, title);
-    assert.equal(p.$('article li').textContent, row.materials);
+    assert.equal(p.$('article li > span').textContent, row.materials);
     assert.equal(p.all('article p').at(-1).textContent, row.assigned[0].name);
     assert.equal(p.$('article b, article em, article strong, article a, article img'), null);
   }
@@ -418,7 +418,7 @@ test('projects render text, materials, image fallback and archive transitions', 
   const { $, click } = p;
   await p.start();
   assert.equal($('article p').textContent, project.description);
-  assert.deepEqual(p.all('article li').map(li => li.textContent), ['Wood','Nails']);
+  assert.deepEqual(p.all('article li > span').map(li => li.textContent), ['Wood','Nails']);
   assert.equal($('article a').href, project.image);
   assert.equal($('article a').rel, 'noopener noreferrer');
   $('article img').onerror();
@@ -438,6 +438,21 @@ test('projects render text, materials, image fallback and archive transitions', 
   await click('.delete-project');
   assert.deepEqual(p.posts.pop(), ['/api/projects', { id: 3, action: 'delete' }]);
   assert.match($('#project-status').textContent, /No ongoing/);
+});
+
+test('assigned editor saves details without changing assignments', async t => {
+  const p = page(t, '#projects');
+  Object.assign(p.data.projects, {canEdit:false, canAdd:false});
+  p.data.projects.rows = [{...p.data.projects.rows[0], canEditDetails:true}];
+  await p.start();
+  await p.click('footer button');
+  assert.equal(p.$('#member-picker').disabled,true);
+  assert.equal(p.$('.delete-project'),null);
+  p.fill('#project-form', {title:'Repair road'});
+  await p.click('#project-form [type=submit]');
+  const [, body] = p.posts.pop();
+  assert.equal(body.title,'Repair road');
+  assert.equal('memberIds' in body,false);
 });
 
 test('project edit preserves fields and add starts with a blank form', async t => {
@@ -633,4 +648,44 @@ test('assign employees from project details without editing the project', async 
   p.data.projects.canAssign = false;
   await p.go('#projects');
   assert.equal(p.$('.assign-employee'),null);
+});
+
+test('Logistics queue opens the requested project and supports gathering', async t => {
+  const p = page(t, '#projects');
+  p.data.projects.rows = [project, {...project,id:9,title:'Roof',materialStates:['needed','requested']}];
+  await p.start();
+  assert.equal(p.$('#logistics button').textContent, 'Roof — Nails');
+  await p.click('#logistics button');
+  assert.equal(p.$('article h3').textContent,'Roof');
+  p.data.projects.rows[1].materialStates[1] = 'gathered';
+  await p.click('.material-list li:last-child button:last-child');
+  assert.deepEqual(p.posts.pop(), ['/api/projects',{action:'material',id:9,index:1,materials:project.materials,previous:'requested',state:'gathered'}]);
+  assert.equal(p.$('#logistics').hidden,true);
+  assert.match(p.$('.gathered').textContent,/Gathered/);
+});
+
+test('research notes restrict navigation, render literal text and preserve conflicting drafts', async t => {
+  const p = page(t, '#notes');
+  p.data.session.admin = false;
+  await p.start();
+  assert.ok(p.$('#notes-link').hidden && p.$('#notes').hidden);
+  p.data.session.notes = {canView:true};
+  p.data.notes = {rows:[{id:1,title:'Lab',description:'<b>Test</b>',archived:0,version:1}]};
+  await p.events.focus();
+  await p.go('#notes');
+  assert.equal(p.$('#note-detail p').textContent,'<b>Test</b>');
+  assert.ok(p.$('#new-note').hidden);
+  p.data.notes.canEdit = p.data.session.notes.canEdit = true;
+  await p.go('#notes');
+  await p.click('#note-detail button');
+  p.$('#note-body').value = 'Draft';
+  p.status.post = 409;
+  await p.click('#note-form button:last-child');
+  assert.equal(p.posts.at(-1)[1].version,1);
+  assert.ok(p.$('#note-dialog').open);
+  assert.equal(p.$('#note-body').value,'Draft');
+  p.data.session.notes = {};
+  await p.events.focus();
+  assert.ok(p.$('#notes').hidden);
+  assert.equal(p.$('#note-detail').textContent,'');
 });

@@ -1,3 +1,4 @@
+import { noteRights } from './notes.mjs';
 import { contentSecurityPolicy, validChange } from './security.mjs';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -77,16 +78,17 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
       if (req.method !== 'GET') return send(405);
       return send(200,JSON.stringify({rows:roster.signIns.list()}),'application/json');
     }
-    if (['/api/roster','/api/projects','/api/access','/api/titles','/api/admins'].includes(pathname)) {
+    if (['/api/notes','/api/roster','/api/projects','/api/access','/api/titles','/api/admins'].includes(pathname)) {
       const {admin,canRevoke} = currentRights();
       if (pathname === '/api/admins' && !admin && !canRevoke) return send(403);
       if (['/api/access','/api/titles'].includes(pathname) && !admin) return send(403);
-      const store = pathname === '/api/projects' ? roster.projects :
+      const store = pathname === '/api/notes' ? roster.notes : pathname === '/api/projects' ? roster.projects :
         pathname === '/api/admins' ? roster.admins :
         pathname === '/api/titles' ? roster.titleStore :
         pathname === '/api/access' ? roster.access : roster;
       function permissions() {
         const roles = roster.access.roles(session.user.id);
+        if (store === roster.notes) return noteRights(admin, roles);
         const canEdit = admin || (store === roster && roles.includes('roster_editor'));
         const canAdd = admin || (store === roster && roles.includes('roster_add')) ||
           (store === roster.projects && roles.includes('researcher'));
@@ -99,7 +101,8 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
             revokers:owner ? store.revokers().filter(row=>row.id!==ROSTER_ADMIN_ID) : undefined
           }),'application/json');
           const rights = permissions();
-          const rows = store === roster.access
+          if (store === roster.notes && !rights.canView) return send(403);
+          const rows = store === roster.projects ? store.list(session.user.id) : store === roster.access
             ? store.list().filter(row => row.id !== ROSTER_ADMIN_ID) : store.list();
           const members = store === roster.projects && (rights.canAdd || rights.canAssign) ? store.members() : undefined;
           return send(200, JSON.stringify({...rights, rows, members, titles: rights.canEdit || rights.canAdd ? store.titles : undefined}), 'application/json');
@@ -111,7 +114,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
         req.setEncoding('utf8');
         for await (const chunk of req) {
           body += chunk;
-          if (body.length > 32768) return send(413);
+          if (body.length > (['/api/projects','/api/notes'].includes(pathname) ? 65536 : 32768)) return send(413);
         }
         const change = JSON.parse(body);
         if (store === roster.admins) {
@@ -121,12 +124,25 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
         }
         if (admin && !currentRights().admin) return send(403);
         const rights = permissions();
+        if (store === roster.notes) {
+          if (!rights.canEdit) return send(403);
+          if (!validChange('notes',change)) return send(400);
+          const result = store.change(change,rights);
+          return result.id ? send(201,JSON.stringify(result),'application/json') : send(result);
+        }
         const allowed = store === roster.projects && change?.action === 'assign' ? rights.canAssign
+          : store === roster.projects && change?.action === 'material'
+            ? rights.canAssign || (rights.canAdd && change.state !== 'gathered' && change.previous !== 'gathered')
           : change?.action === 'add' ? rights.canAdd : rights.canEdit;
+        if (!allowed && store === roster.projects && (change?.action === 'edit' ||
+            (change?.action === 'material' && ![change.previous,change.state].includes('gathered')))) {
+          if (!validChange('projects', change)) return send(400);
+          return send(store.change(change, session.user.id));
+        }
         if (!allowed) return send(403);
         if (store === roster.access && change?.id === ROSTER_ADMIN_ID) return send(400);
         if (!validChange(pathname.slice('/api/'.length), change)) return send(400);
-        const result = store.change(change,ROSTER_ADMIN_ID);
+        const result = store === roster.projects ? store.change(change) : store.change(change,ROSTER_ADMIN_ID);
         return send(result);
       } catch (err) {
         return send(err instanceof SyntaxError ? 400 : 500);
@@ -135,7 +151,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
     if (req.method !== 'GET') return send(405);
     if (files.has(pathname)) return send(200, ...files.get(pathname));
     if (pathname === '/api/session')
-      return send(200, JSON.stringify({user: session.user, ...currentRights(), remaining: session.until - Date.now()}), 'application/json');
+      return send(200, JSON.stringify({user: session.user, ...currentRights(), notes: noteRights(currentRights().admin, roster.access.roles(session.user.id)), remaining: session.until - Date.now()}), 'application/json');
     if (pathname === '/auth/discord') {
       if (!configured) return redirect('/?error=setup');
       if (session?.user) return redirect('/#projects');

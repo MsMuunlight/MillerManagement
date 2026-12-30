@@ -5,6 +5,7 @@ export const contentSecurityPolicy = [
 ].join('; ');
 
 const fields = new Map([
+  ['notes', ['action','id','version','title','description']],
   ['roster', ['action','id','character','discord','title','additionalTitles']],
   ['projects', ['action','id','title','description','materials','image','memberId','memberIds']],
   ['titles', ['action','title']],
@@ -17,11 +18,18 @@ export function validChange(page, data) {
   const allowed = fields.get(page);
   if (!allowed || !data || typeof data !== 'object' || Array.isArray(data)
       || !Object.hasOwn(data, 'action')) return false;
+  if (page === 'projects' && data.action === 'material')
+    return Object.keys(data).length === 6 && Number.isSafeInteger(data.id) && data.id > 0
+      && Number.isSafeInteger(data.index) && data.index >= 0
+      && typeof data.materials === 'string' && data.materials.length <= 10000
+      && ['needed','requested','gathered'].includes(data.previous)
+      && ['needed','requested','gathered'].includes(data.state);
   if (page === 'projects' && data.action === 'assign')
     return Object.keys(data).length === 3 && Number.isSafeInteger(data.id) && data.id > 0
       && Number.isSafeInteger(data.memberId) && data.memberId > 0;
   return Object.entries(data).every(([key, value]) => {
     if (!allowed.includes(key)) return false;
+    if (page === 'notes' && ['id','version'].includes(key)) return Number.isSafeInteger(value);
     if (key === 'additionalTitles') return Array.isArray(value) && value.every(t => typeof t === 'string');
     if (key === 'memberIds') return !Object.hasOwn(data, 'memberId') && Array.isArray(value)
       && value.every(id => Number.isSafeInteger(id) && id > 0) && new Set(value).size === value.length;

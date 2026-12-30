@@ -20,7 +20,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
     assert.equal(options.redirect,'manual');
     if(url.endsWith('/token')) return Response.json({access_token:'fake'});
     if(url.endsWith('/@me')) return Response.json({id,username:'tester',global_name:displayName});
-    assert.equal(url,env.PAGES_BASE+'index.html?release=0b4b4b0');
+    assert.equal(url,env.PAGES_BASE+'index.html?release=36f951c');
     assert.equal(options.headers,undefined);
     return new Response('frontend');
   }};
@@ -50,7 +50,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
     });
     assert.equal(result.status,200);
   }
-  assert.deepEqual(captured,[env.PAGES_BASE+versioned.slice(1)+'&release=0b4b4b0',env.PAGES_BASE+'assets/css/styles.css?release=0b4b4b0']);
+  assert.deepEqual(captured,[env.PAGES_BASE+versioned.slice(1)+'&release=36f951c',env.PAGES_BASE+'assets/css/styles.css?release=36f951c']);
   const home = await visit('/',admin);
   const policy = home.headers.get('content-security-policy');
   assert.match(policy, /default-src 'self'/);
@@ -63,6 +63,28 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/auth/discord')).headers.get('referrer-policy'),'no-referrer');
   id='222222222222222222';
   const member=await login();
+  {
+    const note = {action:'add',title:'Lab',description:'Observations'};
+    const notes = data => visit('/api/notes',member,data);
+    const permission = (role,action='grant') => visit('/api/access',admin,{action,role,id});
+    assert.equal((await notes()).status,403);
+    assert.equal((await permission('notes_view')).status,204);
+    assert.equal((await notes()).status,200);
+    assert.equal((await notes(note)).status,403);
+    await permission('notes_view','revoke');
+    await permission('notes_edit');
+    assert.equal((await notes(note)).status,201);
+    const [savedNote] = (await (await notes()).json()).rows;
+    assert.equal(savedNote.description,note.description);
+    const archive = {action:'archive',id:savedNote.id,version:savedNote.version};
+    assert.equal((await notes(archive)).status,204);
+    assert.equal((await notes(archive)).status,409);
+    const remove = {...archive,action:'delete',version:2};
+    assert.equal((await notes(remove)).status,403);
+    assert.equal((await visit('/api/notes',admin,remove)).status,204);
+    await permission('notes_edit','revoke');
+    assert.equal((await notes()).status,403);
+  }
   assert.equal((await visit('/api/signins')).status,401);
   assert.equal((await visit('/api/signins',member)).status,403);
   displayName='Updated';
@@ -102,16 +124,24 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal(roster.rows[0].title,'Boss');
   assert.deepEqual(roster.rows[0].additionalTitles,['Lead']);
   assert.equal((await visit('/api/roster',member,add)).status,400);
-  assert.equal((await visit('/api/roster',member,{...add,title:'Lead'})).status,204);
+  assert.equal((await visit('/api/roster',member,{...add,title:'Lead',discord:id})).status,204);
   const payload = {...project,id:0,image:'https://example.org/image.jpg',memberIds:[1,2],
     description:"O'Brien's notes; SELECT 42; -- draft"};
   assert.equal((await visit('/api/projects',member,{...payload,memberIds:[1,1]})).status,400);
   assert.equal((await visit('/api/projects',member,payload)).status,204);
   const saved = (await (await visit('/api/projects',member)).json()).rows[0];
+  assert.equal(saved.canEditDetails,1);
+  const editDetails = {...project,action:'edit',id:saved.id,title:'Updated project'};
+  assert.equal((await visit('/api/projects',member,editDetails)).status,204);
+  assert.equal((await visit('/api/projects',member,{...editDetails,memberIds:[]})).status,403);
+  const updated = (await (await visit('/api/projects',member)).json()).rows[0];
+  assert.equal(updated.title,editDetails.title);
+  assert.deepEqual(updated.assigned,saved.assigned);
   assert.equal(saved.description,payload.description);
   assert.deepEqual(saved.assigned.map(m=>m.id),[1,2]);
   assert.equal((await visit('/api/projects',admin,{...payload,action:'edit',id:saved.id,memberIds:[]})).status,204);
   assert.deepEqual((await (await visit('/api/projects',member)).json()).rows[0].assigned,[]);
+  assert.equal((await visit('/api/projects',member,editDetails)).status,403);
   assert.equal((await (await visit('/api/roster',member)).json()).rows[0].character,'Example');
   const assignment = {action:'assign',id:saved.id,memberId:1};
   const grantAssignment = {action:'grant',id,role:'project_assign'};
@@ -164,6 +194,13 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/admins',member,removeAdmin)).status,403);
   assert.equal((await visit('/api/access',member)).status,403);
   assert.equal((await visit('/api/projects',member,project)).status,204);
+  const latest = async () => (await (await visit('/api/projects',member)).json()).rows[0];
+  const requestItem = {action:'material',id:(await latest()).id,index:0,materials:'Wood',previous:'needed',state:'requested'};
+  assert.equal((await visit('/api/projects',member,requestItem)).status,204);
+  const gather = {...requestItem,previous:'requested',state:'gathered'};
+  assert.equal((await visit('/api/projects',member,gather)).status,403);
+  assert.equal((await visit('/api/projects',admin,gather)).status,204);
+  assert.deepEqual((await latest()).materialStates,['gathered']);
   assert.equal((await visit('/api/access',admin,{action:'revoke',role:'researcher',id})).status,204);
   assert.equal((await visit('/api/projects',member,project)).status,403);
   for (const origin of ['null','https://wrong.test'])

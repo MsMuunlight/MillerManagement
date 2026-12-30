@@ -1,3 +1,4 @@
+import { createNotes, listNotes, noteWrite } from './notes.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { recordSignIn, listSignIns, listGrants } from './signins.mjs';
 import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers } from './admins.mjs';
@@ -34,10 +35,10 @@ export function openRoster(path, titles = readTitles()) {
   const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='role_grants'").get();
   const createGrants = `CREATE TABLE IF NOT EXISTS role_grants (
     discord_id TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('researcher','roster_editor','roster_add','project_assign')),
+    role TEXT NOT NULL CHECK(role IN ('researcher','roster_editor','roster_add','project_assign','notes_view','notes_edit')),
     PRIMARY KEY(discord_id,role)
   ) STRICT`;
-  if (schema && !schema.sql.includes("'project_assign'")) {
+  if (schema && !schema.sql.includes("'notes_edit'")) {
     db.exec(`BEGIN IMMEDIATE;
       ALTER TABLE role_grants RENAME TO previous_grants;
       ${createGrants};
@@ -47,6 +48,7 @@ export function openRoster(path, titles = readTitles()) {
       DROP TABLE previous_grants;
       COMMIT;`);
   } else db.exec(createGrants);
+  db.exec(createNotes);
   const grants = db.prepare(listGrants);
   const roles = db.prepare('SELECT role FROM role_grants WHERE discord_id=?');
   const grant = db.prepare('INSERT OR IGNORE INTO role_grants VALUES (?,?)');
@@ -61,6 +63,16 @@ export function openRoster(path, titles = readTitles()) {
   const remove = db.prepare('DELETE FROM employees WHERE id=?');
   const current = db.prepare('SELECT title FROM employees WHERE id=?');
   return {
+    notes: {
+      list: () => db.prepare(listNotes).all(),
+      change(data, rights) {
+        const {status,sql,args} = noteWrite(data, rights);
+        if (status) return status;
+        const result = db.prepare(sql).run(...args);
+        if (data.action === 'add') return {id:result.lastInsertRowid};
+        return result.changes ? 204 : 409;
+      }
+    },
     projects: projects(db),
     signIns: {
       record: user => db.prepare(recordSignIn).run(user.id,user.name,user.username),
@@ -82,8 +94,8 @@ export function openRoster(path, titles = readTitles()) {
       change(input) {
         const {action, id, role, roles: selected = [role]} = input ?? {};
         if (typeof id !== 'string' || !/^[1-9]\d{16,19}$/.test(id) ||
-            !Array.isArray(selected) || !selected.length || selected.length > 4 ||
-            !selected.every(value => ['researcher','roster_editor','roster_add','project_assign'].includes(value)) ||
+            !Array.isArray(selected) || !selected.length || selected.length > 6 ||
+            !selected.every(value => ['researcher','roster_editor','roster_add','project_assign','notes_view','notes_edit'].includes(value)) ||
             !['grant','revoke'].includes(action)) return 400;
         db.exec('BEGIN');
         try {

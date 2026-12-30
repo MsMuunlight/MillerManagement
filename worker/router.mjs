@@ -100,7 +100,7 @@ async function route(request,env,resources) {
   }
   if (path === '/' || path === '/assets/js/main.js' || path === '/assets/css/styles.css') {
     // Isolate upstream caches by published Pages commit.
-    upstream.searchParams.set('release','0b4b4b0');
+    upstream.searchParams.set('release','36f951c');
   }
   const response = await resources.fetch(upstream.href,{redirect:'manual'});
   if (!response.ok) return empty(502);

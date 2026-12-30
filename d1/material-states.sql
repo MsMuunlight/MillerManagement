@@ -1,0 +1,1 @@
+ALTER TABLE projects ADD COLUMN materialStates TEXT NOT NULL DEFAULT '{}';
