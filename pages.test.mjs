@@ -88,14 +88,28 @@ test('Projects verifies identity, controls admin visibility and expires the sess
   assert.deepEqual(p.redirects, ['/']);
 });
 
+test('Add employee opens the visible roster form and releases the page on cancel', async t => {
+  const p = page(t, '#roster');
+  await p.start();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await p.click('#add');
+    const modal = p.$('dialog[open]');
+    assert.equal(modal, p.$('#editor').closest('dialog'));
+    assert.equal(modal.closest('[hidden]'), null);
+    assert.equal(p.$('#note-dialog').open, false);
+    await p.click('#cancel');
+    assert.equal(p.$('dialog[open]'), null);
+  }
+});
+
 test('page restore closes dialogs and rejects a different account', async t => {
   const p = page(t, '#roster');
   await p.start();
   await p.click('#add');
-  assert.ok(p.$('dialog').open);
+  assert.ok(p.$('#editor').closest('dialog').open);
   p.events.pagehide();
   assert.ok(p.document.body.hidden);
-  assert.equal(p.$('dialog').open, false);
+  assert.equal(p.$('#editor').closest('dialog').open, false);
   p.data.session.user.id = '99';
   await p.start();
   assert.deepEqual(p.redirects, ['/']);
@@ -119,7 +133,7 @@ for (const [key, hash, selector, error] of [
 
 test('owner confirms granting and removing additional administrators', async t => {
   const p=page(t,'#admin');
-  const id='123456789012345678';
+  const id = 'Boss';
   p.data.session.owner=true;
   await p.start();
   assert.equal(p.$('#access').hidden,false);
@@ -151,7 +165,7 @@ test('owner confirms granting and removing additional administrators', async t =
 
 test('owner manages ordinary, admin and removal rights in one named row', async t => {
   const p = page(t, '#admin');
-  const id = '123456789012345678';
+  const id = 'Boss';
   p.data.session.owner = true;
   p.data.signins = {rows:[{id,name:'Morgan',username:'morgan'}]};
   await p.start();
@@ -167,7 +181,7 @@ test('owner manages ordinary, admin and removal rights in one named row', async 
     ['/api/admins',{action:'delegate',id}]
   ]);
   assert.equal(p.all('#grants tr').length, 1);
-  assert.match(p.$('#grants th').textContent, /Morgan@morgan/);
+  assert.match(p.$('#grants th').textContent, /Boss/);
   assert.equal(p.all('#grants .assigned').length, 3);
 });
 
@@ -269,7 +283,7 @@ test('admin validates, grants multiple permissions and confirms individual revoc
   await p.start();
   await click('#access summary');
   assert.match($('#access-status').textContent, /No additional/);
-  const id = '123456789012345678';
+  const id = 'Boss';
   p.fill('#grant', { id });
   await click('#grant button');
   assert.match($('#access-status').textContent, /at least one/);
@@ -277,14 +291,14 @@ test('admin validates, grants multiple permissions and confirms individual revoc
   await click('[value=roster_add]');
   p.status.post = 400;
   await click('#grant button');
-  assert.match($('#access-status').textContent, /valid Discord/);
+  assert.match($('#access-status').textContent, /valid roster/);
   p.status.post = 200;
   p.data.access.rows = [{ id, role: 'researcher' }];
   await click('#grant button');
   assert.deepEqual(p.posts.at(-1), ['/api/access', { action: 'grant', id, roles: ['researcher', 'roster_add'] }]);
   assert.equal($('#grants th').textContent, id);
   assert.equal($('#grants button').textContent, 'Revoke');
-  assert.equal($('#grant input').value, '');
+  assert.equal($('#grant select').value, '');
   p.confirmed = false;
   await click('#grants button');
   assert.equal(p.posts.length, 2);
@@ -296,19 +310,19 @@ test('admin validates, grants multiple permissions and confirms individual revoc
   assert.ok($('#permission-table').hidden);
 });
 
-test('permissions group by ID with signed-in names and inline grants', async t => {
+test('permissions group by roster title and inline grants', async t => {
   const p = page(t, '#admin');
-  const id = '123456789012345678';
+  const id = 'Boss';
   const account = {id, name:'<b>Alex</b>', username:'alex'};
   p.data.access.rows = [{...account,role:'researcher'}, {...account,role:'roster_editor'},
     {id:'123456789012345679',role:'roster_add'}];
   await p.start();
   await p.click('#access summary');
   assert.equal(p.all('#grants tr').length, 2);
-  assert.equal(p.$('#grants th').firstChild.textContent, account.name);
+  assert.equal(p.$('#grants th').firstChild.textContent, id);
   assert.equal(p.$('#grants th b'), null);
-  assert.deepEqual(p.all('#grants small').map(el => el.textContent), ['@alex', id]);
-  assert.deepEqual(p.all('#grants tr:first-child button').map(el => el.textContent), ['Revoke','Grant','Revoke','Grant','Grant','Grant','Grant']);
+  assert.deepEqual(p.all('#grants small').map(el => el.textContent), []);
+  assert.deepEqual(p.all('#grants tr:first-child button').map(el => el.textContent), ['Revoke','Grant','Revoke','Grant','Grant','Grant','Grant','Grant']);
   await p.click('#grants tr:first-child td:nth-child(3) button');
   assert.deepEqual(p.posts.at(-1), ['/api/access',{action:'grant',id,roles:['roster_add']}]);
 });
@@ -561,7 +575,7 @@ test('failed grants retain selections and expired grants redirect', async t => {
   const p = page(t,'#admin');
   await p.start();
   await p.click('#access summary');
-  p.fill('#grant', { id: '123456789012345678' });
+  p.fill('#grant', { id: 'Boss' });
   await p.click('[value=researcher]');
   p.status.post = 500;
   await p.click('#grant button');

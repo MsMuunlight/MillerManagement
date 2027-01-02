@@ -4,7 +4,7 @@
     "build:pages": "node build-pages.mjs",
     "check:worker": "wrangler deploy --dry-run --outdir .wrangler/check",
     "start": "node --env-file-if-exists=.env server.mjs",
-    "test": "node --test",
+    "test": "node --test \"*.test.mjs\"",
     "coverage": "node --test --experimental-test-coverage --test-coverage-include=assets/js/main.js"
   },
   "engines": {

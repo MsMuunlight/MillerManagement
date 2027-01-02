@@ -40,7 +40,7 @@ async function showSession() {
     if (changed) {
       accessVersion++;
       el("#grants").replaceChildren();
-      el("#known-accounts").replaceChildren();
+      el("#grant select").replaceChildren();
       el("#grant").reset();
       el("#permission-table").hidden = true;
       if (el("#access").open && !el("#access").hidden) manageAccess();
@@ -87,6 +87,7 @@ async function manageTitles(change) {
     if (!response.ok) throw Error();
     const {rows} = await response.json();
     if (version !== revision) return;
+    if (change && el("#access").open) await manageAccess();
     list.replaceChildren();
     status.textContent = rows.length ? rows.length + (rows.length === 1 ? " title" : " titles") :
       "Add a title before adding employees.";
@@ -97,7 +98,7 @@ async function manageTitles(change) {
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", "Remove " + title);
       remove.onclick = () => {
-        if (confirm("Remove “" + title + "” from the roster dropdown? Existing employees keep this title."))
+        if (confirm("Remove “" + title + "” from the roster dropdown? Existing employees keep this title and its permissions."))
           manageTitles({action:"remove",title});
       };
       item.append(remove);
@@ -142,33 +143,29 @@ async function manageAccess(changes = []) {
       if (version !== accessVersion) return;
       if (result.status === 401) return signIn();
       if (!result.ok && result.status !== 409) {
-        feedback = result.status === 400 ? "Enter a valid Discord user ID. Super Admin permissions cannot be changed."
+        feedback = result.status === 400 ? "Select a valid roster role."
           : result.status === 403 ? "You no longer have permission for this action. Refresh the page."
           : "Could not load access settings. Check the table before retrying.";
         break;
       }
     }
     if (changes.length && !feedback) el("#grant").reset();
-    const urls = isAdmin ? ["/api/admins", "/api/access", "/api/signins"] : ["/api/admins"];
+    const urls = isAdmin ? ["/api/admins", "/api/access", "/api/titles"] : ["/api/admins"];
     const responses = await Promise.all(urls.map(url => fetch(url)));
     if (version !== accessVersion) return;
     if (responses.some(r => r.status === 401)) return signIn();
     if (responses.some(r => !r.ok)) throw Error();
-    const [admins, grants, directory] = await Promise.all(responses.map(r => r.json()));
+    const [admins, grants, titles] = await Promise.all(responses.map(r => r.json()));
     if (version !== accessVersion) return;
-    const names = new Map();
-    const options = el("#known-accounts");
-    options.replaceChildren();
-    for (const user of directory?.rows ?? []) {
-      names.set(user.id, user);
-      options.append(new Option(user.name + " (@" + user.username + ")", user.id));
-    }
+    const select = el("#grant select");
+    const selected = select.value;
+    select.replaceChildren(new Option("Select a role", ""));
+    for (const title of titles?.rows ?? []) select.append(new Option(title, title));
+    if (titles?.rows.includes(selected)) select.value = selected;
     const accounts = new Map();
-    function add(user, role) {
-      const {id} = user;
-      const {name, username} = names.get(id) ?? user;
-      if (!accounts.has(id)) accounts.set(id, {name, username, roles: new Set()});
-      accounts.get(id).roles.add(role);
+    function add({id}, role) {
+      if (!accounts.has(id)) accounts.set(id, new Set());
+      accounts.get(id).add(role);
     }
     for (const grant of grants?.rows ?? []) add(grant, grant.role);
     for (const user of admins.rows) add(user, "administrator");
@@ -186,20 +183,12 @@ async function manageAccess(changes = []) {
     list.replaceChildren();
     status.textContent = feedback || (accounts.size ? "Assigned permissions" : "No additional permissions assigned.");
     el("#permission-table").hidden = !accounts.size;
-    for (const [id, {name, username, roles}] of accounts) {
+    for (const [id, roles] of accounts) {
       const row = list.insertRow();
       const account = document.createElement("th");
       account.scope = "row";
       row.append(account);
-      if (name) account.append(name);
-      if (username) {
-        const handle = document.createElement("small");
-        handle.textContent = "@" + username;
-        account.append(handle);
-      }
-      const number = document.createElement(name || username ? "small" : "span");
-      number.textContent = id;
-      account.append(number);
+      account.textContent = id;
       for (const {role, label} of columns) {
         const assigned = roles.has(role);
         const cell = row.insertCell();
@@ -247,8 +236,8 @@ el("#grant").onsubmit = event => {
   }
   manageAccess(changes);
 };
-const dialog = el("dialog");
 const editor = el("#editor");
+const employeeDialog = editor.closest("dialog");
 let selection;
 let titleOptions = [];
 let revision = 0;
@@ -286,7 +275,7 @@ function edit(row, discord = "") {
   }
   select.onchange = updateRoles;
   updateRoles();
-  dialog.showModal();
+  employeeDialog.showModal();
 }
 
 async function save(change) {
@@ -312,17 +301,17 @@ editor.onsubmit = async event => {
     const extras = [...editor.querySelectorAll("#extra-roles input:checked")].map(box => box.value);
     if (extras.length || selection?.additionalTitles?.length) fields.additionalTitles = extras;
     await save({...fields, action: selection ? "edit" : "add", id: selection?.id});
-    dialog.close();
+    employeeDialog.close();
   } catch (error) { el("#problem").textContent = error.message; }
   finally { button.disabled = false; }
 };
-el("#cancel").onclick = () => dialog.close();
+el("#cancel").onclick = () => employeeDialog.close();
 el("#add").onclick = () => edit(null);
 
 const projectDialog = el("#project-dialog");
 const projectForm = el("#project-form");
 function closeDialogs() {
-  dialog.close();
+  employeeDialog.close();
   projectDialog.close();
   el("#note-dialog").close();
 }

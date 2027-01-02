@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-test('existing editor grants survive migration and revoked access stays revoked', () => {
+test('legacy IDs are inactive and extra title permissions persist until membership changes', () => {
   const dir = mkdtempSync(join(tmpdir(), 'miller-access-'));
   const file = join(dir, 'test.sqlite');
   const id = '123456789012345678';
@@ -17,11 +17,26 @@ test('existing editor grants survive migration and revoked access stays revoked'
     INSERT INTO role_grants VALUES ('${id}','roster_editor'), ('${id}','researcher');`);
   old.close();
   const db = openRoster(file, ['Assistant']);
-  assert.deepEqual(db.access.roles(id).sort(), ['researcher','roster_add','roster_editor']);
-  db.access.change({id,action:'revoke',role:'roster_add'});
+  assert.deepEqual(db.access.roles(id), []);
+  assert.equal(db.access.change({id,action:'grant',role:'researcher'}),400);
+  db.titleStore.change({action:'add',title:'Lead'});
+  const row = {character:'A',discord:id,title:'Assistant'};
+  db.change({...row,action:'add',additionalTitles:['Lead']});
+  const other = '222222222222222222';
+  db.change({...row,action:'add',discord:other,title:'Lead'});
+  db.access.change({id:'Lead',action:'grant',role:'researcher'});
+  db.access.change({id:'Assistant',action:'grant',role:'notes_view'});
   db.close();
   const reopened = openRoster(file, ['Assistant']);
-  try { assert.deepEqual(reopened.access.roles(id).sort(), ['researcher','roster_editor']); }
+  try {
+    assert.deepEqual(reopened.access.roles(id).sort(), ['notes_view','researcher']);
+    assert.deepEqual(reopened.access.roles(other), ['researcher']);
+    reopened.change({...row,action:'edit',id:1});
+    assert.deepEqual(reopened.access.roles(id), ['notes_view']);
+    assert.deepEqual(reopened.access.roles(other), ['researcher']);
+    reopened.access.change({id:'Lead',action:'revoke',role:'researcher'});
+    assert.deepEqual(reopened.access.roles(other), []);
+  }
   finally { reopened.close(); unlinkSync(file); rmdirSync(dir); }
 });
 
@@ -176,20 +191,21 @@ test('Discord login, callback validation and logout', async t => {
   assert.equal((await projects()).rows[0].completed,1);
   assert.equal((await update({action:'reopen',id:1})).status,204);
   assert.equal((await projects()).rows[0].completed,0);
+  assert.equal((await post({...add,action:'edit',id:1,title:'Lead',discord:account})).status,204);
   const assign = (role, action='grant', cookie=signed.cookie) =>
-    visit('/api/access',cookie,'POST',undefined,{id:account,role,action});
+    visit('/api/access',cookie,'POST',undefined,{id:'Lead',role,action});
   assert.equal((await visit('/api/access',next.cookie)).status,403);
   const admins = (action,id,cookie=signed.cookie) => visit('/api/admins',cookie,'POST',undefined,{action,id});
-  assert.equal((await admins('grant',account,next.cookie)).status,403);
+  assert.equal((await admins('grant','Lead',next.cookie)).status,403);
   assert.equal((await admins('grant','not-an-id')).status,400);
-  assert.equal((await admins('grant',account)).status,204);
-  assert.equal((await admins('grant',account)).status,409);
+  assert.equal((await admins('grant','Lead')).status,204);
+  assert.equal((await admins('grant','Lead')).status,409);
   assert.equal((await visit('/api/access',next.cookie)).status,200);
   assert.equal((await visit('/api/admins',next.cookie)).status,200);
-  const third='333333333333333333';
+  const third='Manager';
   assert.equal((await admins('grant',third,next.cookie)).status,204);
   assert.equal((await admins('revoke',third,next.cookie)).status,403);
-  assert.equal((await admins('delegate',account,next.cookie)).status,403);
+  assert.equal((await admins('delegate','Lead',next.cookie)).status,403);
   for (const cookie of [signed.cookie,next.cookie]) {
     const revoke = {action:'revoke',id:config.ROSTER_ADMIN_ID,roles:['researcher','roster_add','roster_editor']};
     assert.equal((await visit('/api/access',cookie,'POST',undefined,revoke)).status,400);
@@ -197,12 +213,12 @@ test('Discord login, callback validation and logout', async t => {
   }
   const protectedSession = JSON.parse((await visit('/api/session',signed.cookie)).body);
   assert.ok(protectedSession.owner && protectedSession.admin);
-  assert.equal((await admins('revoke',account)).status,204);
-  assert.equal((await admins('delegate',account)).status,204);
-  assert.equal((await admins('grant',account,next.cookie)).status,403);
+  assert.equal((await admins('revoke','Lead')).status,204);
+  assert.equal((await admins('delegate','Lead')).status,204);
+  assert.equal((await admins('grant','Lead',next.cookie)).status,403);
   assert.equal((await admins('revoke',config.ROSTER_ADMIN_ID,next.cookie)).status,400);
   assert.equal((await admins('revoke',third,next.cookie)).status,204);
-  assert.equal((await admins('undelegate',account)).status,204);
+  assert.equal((await admins('undelegate','Lead')).status,204);
   assert.equal((await visit('/api/admins',next.cookie)).status,403);
   assert.equal((await visit('/api/access',next.cookie)).status,403);
   const titleChange = (action,title,cookie=signed.cookie) =>
@@ -234,7 +250,7 @@ test('Discord login, callback validation and logout', async t => {
     assert.equal((await update({...project,action,id:1},next.cookie)).status,403);
   assert.equal((await post(add,next.cookie)).status,403);
   assert.equal((await assign('researcher','revoke')).status,204);
-  const both = {action:'grant',id:account,roles:['researcher','roster_add']};
+  const both = {action:'grant',id:'Lead',roles:['researcher','roster_add']};
   assert.equal((await visit('/api/access',signed.cookie,'POST',undefined,both)).status,204);
   assert.equal((await projects()).canAdd,true);
   const granted = JSON.parse((await visit(path,next.cookie)).body);

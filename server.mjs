@@ -119,7 +119,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
         const change = JSON.parse(body);
         if (store === roster.admins) {
           if (!permits(currentRights(),change?.action)) return send(403);
-          if (!validChange('admins', change)) return send(400);
+          if (change?.id === ROSTER_ADMIN_ID || !validChange('admins', change)) return send(400);
           return send(store.change(change,ROSTER_ADMIN_ID));
         }
         if (admin && !currentRights().admin) return send(403);
@@ -142,7 +142,7 @@ export function app({ DISCORD_CLIENT_ID: client_id, DISCORD_CLIENT_SECRET: clien
         if (!allowed) return send(403);
         if (store === roster.access && change?.id === ROSTER_ADMIN_ID) return send(400);
         if (!validChange(pathname.slice('/api/'.length), change)) return send(400);
-        const result = store === roster.projects ? store.change(change) : store.change(change,ROSTER_ADMIN_ID);
+        const result = store === roster.projects ? store.change(change) : store.change(change,currentRights());
         return send(result);
       } catch (err) {
         return send(err instanceof SyntaxError ? 400 : 500);

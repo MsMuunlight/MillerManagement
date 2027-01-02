@@ -1,18 +1,21 @@
+import { matchesTitle } from './admins.mjs';
+
 // Add one roster member without rewriting the other assignments.
 export const assignMember = `INSERT OR IGNORE INTO project_members(projectId, employeeId)
   SELECT p.id, e.id FROM projects p JOIN employees e ON e.id=?
   WHERE p.id=? AND p.completed=0 AND p.memberId IS NOT e.id`;
 
-const assignedAccount = `EXISTS (
+const detailEditor = `EXISTS (
   SELECT 1 FROM employees a WHERE a.discord=? AND
-  (a.id=p.memberId OR EXISTS (SELECT 1 FROM project_members pm
+  (EXISTS (SELECT 1 FROM title_permissions g WHERE g.role='project_edit' AND ${matchesTitle('a','g')})
+   OR a.id=p.memberId OR EXISTS (SELECT 1 FROM project_members pm
     WHERE pm.projectId=p.id AND pm.employeeId=a.id))
 )`;
 const keepStates = 'materialStates=(SELECT json_group_object(key,value) FROM json_each(materialStates) WHERE key IN (SELECT value FROM json_each(?)))';
 export const editAssigned = `UPDATE projects AS p SET title=?,description=?,materials=?,image=?, ${keepStates}
-  WHERE p.id=? AND ${assignedAccount}`;
+  WHERE p.id=? AND ${detailEditor}`;
 
-export const listProjects = `SELECT p.*, ${assignedAccount} AS canEditDetails, e.character AS memberName,
+export const listProjects = `SELECT p.*, ${detailEditor} AS canEditDetails, e.character AS memberName,
   (SELECT json_group_array(json_object('id', m.id, 'name', m.character))
    FROM project_members pm JOIN employees m ON m.id=pm.employeeId
    WHERE pm.projectId=p.id) AS extras
@@ -32,7 +35,7 @@ export function materialWrite({id, materials, index, state, previous}, account =
   if (!key) return null;
   return [`UPDATE projects AS p SET materialStates=json_patch(materialStates,json_object(?,?))
     WHERE id=? AND completed=0 AND materials=? AND
-    COALESCE((SELECT value FROM json_each(materialStates) WHERE key=?),'needed')=?` + (account ? ' AND ' + assignedAccount : ''),
+    COALESCE((SELECT value FROM json_each(materialStates) WHERE key=?),'needed')=?` + (account ? ' AND ' + detailEditor : ''),
     key, state === 'needed' ? null : state, id, materials, key, previous, ...(account ? [account] : [])];
 }
 

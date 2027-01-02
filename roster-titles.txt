@@ -1,1 +1,4 @@
 Boss
+Researcher
+Research Assistant
+Architect

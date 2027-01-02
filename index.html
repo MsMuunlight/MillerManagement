@@ -49,16 +49,16 @@
       </div>
       <details hidden id="access">
         <summary>Manage access</summary>
-        <p>Administrator access and permission to remove admins are independent. The Super Admin is protected.</p>
+        <p>Permissions apply to everyone with the selected primary or extra title. Use a numeric Discord ID on each roster entry to link the account. The Super Admin is protected.</p>
         <form id="grant">
-          <label>Discord user ID<input list="known-accounts" name="id" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required maxlength="20"></label>
+          <label>Roster role<select name="id" required></select></label>
           <label><input type="checkbox" name="permission" value="researcher"> Add projects</label>
           <label><input type="checkbox" name="permission" value="roster_add"> Add employees to the roster</label>
           <label><input type="checkbox" name="permission" value="roster_editor"> Edit and remove employees</label>
           <label><input type="checkbox" name="permission" value="project_assign"> Assign employees to projects</label>
           <label><input type="checkbox" name="permission" value="notes_view"> View research notes</label>
           <label><input type="checkbox" name="permission" value="notes_edit"> View and edit research notes</label>
-          <datalist id="known-accounts"></datalist>
+          <label><input type="checkbox" name="permission" value="project_edit"> Edit details on all projects</label>
           <label><input type="checkbox" name="permission" value="administrator"> Administrator</label>
           <label hidden id="delegation"><input type="checkbox" name="permission" value="revoker"> Remove admins</label>
           <button>Grant access</button>
@@ -66,7 +66,7 @@
         <p role="status" id="access-status"></p>
         <div class="scroll">
           <table hidden aria-label="Assigned permissions" id="permission-table">
-            <thead><tr><th scope="col">Discord account</th></tr></thead>
+            <thead><tr><th scope="col">Roster role</th></tr></thead>
             <tbody id="grants"></tbody>
           </table>
         </div>

@@ -1,7 +1,7 @@
 import { createNotes, listNotes, noteWrite } from './notes.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { recordSignIn, listSignIns, listGrants } from './signins.mjs';
-import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers } from './admins.mjs';
+import { recordSignIn, listSignIns } from './signins.mjs';
+import { effectiveRoles, listGrants, validTarget, canChangeMember, adminChange, adminRights, checkAdmin, listAdmins, listRevokers } from './admins.mjs';
 import { projects } from './projects.mjs';
 import { employeeFields, employeeRow, listChanges, saveTitle, titleChange, titleList } from './titles.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -26,42 +26,26 @@ export function openRoster(path, titles = readTitles()) {
   db.exec(readFileSync(new URL('./d1/signins.sql', import.meta.url),'utf8'));
   if (db.prepare('PRAGMA table_info(signed_in_users)').all().some(column => column.name === 'last_sign_in'))
     db.exec('ALTER TABLE signed_in_users DROP COLUMN last_sign_in');
-  db.exec(readFileSync(new URL('./d1/admins.sql', import.meta.url),'utf8'));
-  const isAdmin = db.prepare(checkAdmin);
+  db.exec(readFileSync(new URL('./d1/title-access.sql', import.meta.url),'utf8'));
   db.exec(readFileSync(new URL('./d1/titles.sql', import.meta.url),'utf8'));
   const changes = db.prepare(listChanges);
   const updateTitle = db.prepare(saveTitle);
   const getTitles = () => titleList(titles,changes.all());
-  const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='role_grants'").get();
-  const createGrants = `CREATE TABLE IF NOT EXISTS role_grants (
-    discord_id TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('researcher','roster_editor','roster_add','project_assign','notes_view','notes_edit')),
-    PRIMARY KEY(discord_id,role)
-  ) STRICT`;
-  if (schema && !schema.sql.includes("'notes_edit'")) {
-    db.exec(`BEGIN IMMEDIATE;
-      ALTER TABLE role_grants RENAME TO previous_grants;
-      ${createGrants};
-      INSERT INTO role_grants SELECT discord_id, role FROM previous_grants;
-      ${schema.sql.includes("'roster_add'") ? '' :
-        "INSERT INTO role_grants SELECT discord_id, 'roster_add' FROM previous_grants WHERE role='roster_editor';"}
-      DROP TABLE previous_grants;
-      COMMIT;`);
-  } else db.exec(createGrants);
   db.exec(createNotes);
   const grants = db.prepare(listGrants);
-  const roles = db.prepare('SELECT role FROM role_grants WHERE discord_id=?');
-  const grant = db.prepare('INSERT OR IGNORE INTO role_grants VALUES (?,?)');
-  const revoke = db.prepare('DELETE FROM role_grants WHERE discord_id=? AND role=?');
+  const grant = db.prepare('INSERT OR IGNORE INTO title_permissions VALUES (?,?)');
+  const revoke = db.prepare('DELETE FROM title_permissions WHERE title=? AND role=?');
   db.exec(`CREATE TABLE IF NOT EXISTS employees (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     character TEXT NOT NULL, discord TEXT NOT NULL, title TEXT NOT NULL
   ) STRICT`);
+  const roles = db.prepare(effectiveRoles);
+  const isAdmin = db.prepare(checkAdmin);
   const list = db.prepare('SELECT * FROM employees ORDER BY character COLLATE NOCASE, id');
   const add = db.prepare('INSERT INTO employees(character, discord, title) VALUES (?, ?, ?)');
   const edit = db.prepare('UPDATE employees SET character=?, discord=?, title=? WHERE id=?');
   const remove = db.prepare('DELETE FROM employees WHERE id=?');
-  const current = db.prepare('SELECT title FROM employees WHERE id=?');
+  const current = db.prepare('SELECT title,discord FROM employees WHERE id=?');
   return {
     notes: {
       list: () => db.prepare(listNotes).all(),
@@ -82,8 +66,8 @@ export function openRoster(path, titles = readTitles()) {
       rights: (id,owner) => adminRights(owner,owner ? null : isAdmin.get(id)),
       revokers: () => db.prepare(listRevokers).all(),
       list: () => db.prepare(listAdmins).all(),
-      change(input,ownerId) {
-        const sql = adminChange(input,ownerId);
+      change(input) {
+        const sql = adminChange(input,getTitles());
         if (!sql) return 400;
         return db.prepare(sql).run(input.id).changes ? 204 : 409;
       }
@@ -93,9 +77,9 @@ export function openRoster(path, titles = readTitles()) {
       roles: id => roles.all(id).map(row => row.role),
       change(input) {
         const {action, id, role, roles: selected = [role]} = input ?? {};
-        if (typeof id !== 'string' || !/^[1-9]\d{16,19}$/.test(id) ||
-            !Array.isArray(selected) || !selected.length || selected.length > 6 ||
-            !selected.every(value => ['researcher','roster_editor','roster_add','project_assign','notes_view','notes_edit'].includes(value)) ||
+        if (!validTarget(id,getTitles(),action === 'revoke') ||
+            !Array.isArray(selected) || !selected.length || selected.length > 7 ||
+            !selected.every(value => ['researcher','roster_editor','roster_add','project_assign','notes_view','notes_edit','project_edit'].includes(value)) ||
             !['grant','revoke'].includes(action)) return 400;
         db.exec('BEGIN');
         try {
@@ -116,13 +100,16 @@ export function openRoster(path, titles = readTitles()) {
     },
     list: () => list.all().map(employeeRow),
     close: () => db.close(),
-    change(input) {
+    change(input, rights = {owner:true}) {
       if (!input || typeof input !== 'object') return 400;
       const {action, id} = input;
       if (action !== 'add' && (!Number.isSafeInteger(id) || id < 1)) return 400;
+      const previous = action === 'add' ? null : current.get(id);
+      const fields = action === 'remove' ? null : employeeFields(input, getTitles(), previous?.title);
+      if (action !== 'remove' && !fields) return 400;
+      if (!rights.owner && !canChangeMember(rights,previous,fields,
+        db.prepare('SELECT title AS id,role FROM title_permissions').all())) return 403;
       if (action === 'remove') return remove.run(id).changes ? 204 : 404;
-      const fields = employeeFields(input, getTitles(), action === 'edit' ? current.get(id)?.title : undefined);
-      if (!fields) return 400;
       if (action === 'edit') return edit.run(...fields, id).changes ? 204 : 404;
       if (action !== 'add') return 400;
       add.run(...fields);

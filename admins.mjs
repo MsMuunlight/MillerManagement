@@ -1,9 +1,33 @@
-export const listAdmins = 'SELECT discord_id AS id FROM administrators ORDER BY discord_id';
-export const listRevokers = 'SELECT discord_id AS id FROM admin_revokers ORDER BY discord_id';
-export const checkAdmin = `SELECT
-  EXISTS(SELECT 1 FROM administrators WHERE discord_id=actor.id) AS administrator,
-  EXISTS(SELECT 1 FROM admin_revokers WHERE discord_id=actor.id) AS revoker
-  FROM (SELECT ? AS id) AS actor`;
+export const listAdmins = "SELECT title AS id FROM title_permissions WHERE role='administrator' ORDER BY title";
+export const listRevokers = "SELECT title AS id FROM title_permissions WHERE role='revoker' ORDER BY title";
+export const listGrants = "SELECT title AS id, role FROM title_permissions WHERE role NOT IN ('administrator','revoker') ORDER BY title,role";
+// Compare whole lines, including extra titles.
+export const matchesTitle = (employee, grant) =>
+  `instr(char(10)||${employee}.title||char(10), char(10)||${grant}.title||char(10)) > 0`;
+export const effectiveRoles = `SELECT DISTINCT p.role FROM employees e JOIN title_permissions p
+  ON ${matchesTitle('e','p')}
+  WHERE e.discord=?`;
+export const checkAdmin = `SELECT max(role='administrator') AS administrator,
+  max(role='revoker') AS revoker FROM (${effectiveRoles})`;
+
+export function validTarget(id, titles, removing) {
+  return typeof id === 'string' && !!id.trim() && id.length <= 100 &&
+    !/[\x00-\x1f\x7f]/.test(id) && !/^\d{17,20}$/.test(id) && (removing || titles.includes(id));
+}
+
+// Roster membership changes must not bypass grant or removal permissions.
+export function canChangeMember(rights, previous, fields, grants) {
+  if (rights.owner) return true;
+  const before = previous?.title.split('\n') ?? [];
+  const after = fields?.[2].split('\n') ?? [];
+  return grants.every(({id,role}) => {
+    const had = before.includes(id), has = after.includes(id);
+    if (!had && !has || had && has && previous.discord === fields[1]) return true;
+    if (role === 'revoker') return false;
+    if (role === 'administrator' && had && !rights.canRevoke) return false;
+    return rights.admin;
+  });
+}
 
 export function adminRights(owner,row) {
   return {owner,admin:owner || Boolean(row?.administrator),canRevoke:owner || Boolean(row?.revoker)};
@@ -15,13 +39,12 @@ export function permits(rights,action) {
   return rights.owner;
 }
 
-export function adminChange(input, ownerId) {
+export function adminChange(input, titles) {
   const {action,id} = input ?? {};
-  if (typeof id !== 'string' || !/^[1-9]\d{16,19}$/.test(id) || id === ownerId ||
-      BigInt(id) > 18446744073709551615n) return null;
-  if (action === 'grant') return 'INSERT OR IGNORE INTO administrators(discord_id) VALUES (?)';
-  if (action === 'revoke') return 'DELETE FROM administrators WHERE discord_id=?';
-  if (action === 'delegate') return 'INSERT OR IGNORE INTO admin_revokers(discord_id) VALUES (?)';
-  if (action === 'undelegate') return 'DELETE FROM admin_revokers WHERE discord_id=?';
+  if (!validTarget(id,titles,['revoke','undelegate'].includes(action))) return null;
+  if (action === 'grant') return "INSERT OR IGNORE INTO title_permissions VALUES (?,'administrator')";
+  if (action === 'revoke') return "DELETE FROM title_permissions WHERE title=? AND role='administrator'";
+  if (action === 'delegate') return "INSERT OR IGNORE INTO title_permissions VALUES (?,'revoker')";
+  if (action === 'undelegate') return "DELETE FROM title_permissions WHERE title=? AND role='revoker'";
   return null;
 }

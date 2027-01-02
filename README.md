@@ -35,14 +35,15 @@ Run `npm ci` once to install test dependencies. Run `npm test` for offline page 
 
 The Signed-in Users tab is available only to administrators and the Super Admin. The directory stores Discord ID, display name and username. Repeat logins update the row only when a name changes. Signing out does not delete this record. No previous sessions are imported. Apply d1/signins.sql before deploying the Worker. The local server initializes the table automatically.
 
-All administrators can add administrators under Admin → Manage administrators. Only the Super Admin configured by ROSTER_ADMIN_ID can grant or withdraw permission to remove administrators. That permission works independently of admin status and remains until explicitly withdrawn. The Super Admin cannot be removed. Removing admin access preserves individual permissions. Apply both d1/admins.sql and d1/titles.sql before updating the live Worker. Local SQLite initializes these tables automatically.
+Before deploying, apply d1/title-access.sql (even if the permissions table already exists) and d1/titles.sql to D1. Local SQLite initializes these tables automatically. Legacy per-account grants and administrators remain stored but inactive. The protected Super Admin configured by ROSTER_ADMIN_ID must set up the new grants.
 
-The account configured in ROSTER_ADMIN_ID can open Admin → Manage access to grant or revoke permissions by numeric Discord user ID. Verify the ID with the person before assigning access. Changes apply on the next request. Reopen the tab to refresh its controls.
+In Admin → Manage access, choose a roster role and select permissions. Verify each member’s numeric Discord ID in the roster before granting access. Permissions combine across all matching primary and extra titles on every linked roster entry. Changes apply on the next request. Refresh the page to update controls.
 
 - All signed-in accounts can view the roster and projects.
-- Select any combination of Add projects, Add employees to the roster, and Edit and remove employees. Grant access keeps other permissions intact. Revoke removes one permission at a time.
-- Previous roster editors keep both roster permissions. Previous researchers keep Add projects.
-- Only the administrator can change permissions or edit, complete, reopen or permanently delete projects.
+- Initial grants give Researcher and Architect view and edit access to Research Notes. Research Assistant gets view access. Architect can edit details on every project. Assigned employees can edit their own projects. Admins keep full access.
+- These defaults are installed once. Later changes in Manage access survive restarts and repeat migrations.
+- Administrators can grant permissions including Administrator. Only the Super Admin can delegate or withdraw Remove admins. This permission works independently of Administrator.
+- Roster editors without admin access cannot change membership of titles with permissions. Removing a title from the dropdown preserves existing memberships and permissions. Revoke grants separately under Manage access.
 
 For an existing D1 database without the memberId column, apply d1/project-member.sql once before deploying the updated Worker. Then apply d1/project-members.sql to existing databases for multiple assignments. New databases include both changes in schema.sql.
 

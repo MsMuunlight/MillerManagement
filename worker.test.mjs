@@ -10,13 +10,13 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   t.after(() => proxy.dispose());
   const env = {DB:proxy.env.DB,DISCORD_CLIENT_ID:'123',DISCORD_CLIENT_SECRET:'fake',
     ROSTER_ADMIN_ID:'111111111111111111',PAGES_BASE:'https://example.org/MillerManagement/'};
-  for (const file of ['schema','sessions','titles','admins','signins']) {
+  for (const file of ['schema','title-access','sessions','titles','admins','signins']) {
     const sql = readFileSync('d1/'+file+'.sql','utf8');
     for (const statement of sql.split(';').filter(s=>s.trim())) await env.DB.prepare(statement).run();
   }
   let id = env.ROSTER_ADMIN_ID;
   let displayName = 'Original';
-  const resources = {login:readFileSync('login.html','utf8'),titles:['Boss'],fetch:async (url,options) => {
+  const resources = {login:readFileSync('login.html','utf8'),titles:['Boss','Director','Other'],fetch:async (url,options) => {
     assert.equal(options.redirect,'manual');
     if(url.endsWith('/token')) return Response.json({access_token:'fake'});
     if(url.endsWith('/@me')) return Response.json({id,username:'tester',global_name:displayName});
@@ -62,11 +62,12 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal(await home.text(),'frontend');
   assert.equal((await visit('/auth/discord')).headers.get('referrer-policy'),'no-referrer');
   id='222222222222222222';
+  await env.DB.prepare("INSERT INTO employees VALUES (-1,'Zed',?,'Director')").bind(id).run();
   const member=await login();
   {
     const note = {action:'add',title:'Lab',description:'Observations'};
     const notes = data => visit('/api/notes',member,data);
-    const permission = (role,action='grant') => visit('/api/access',admin,{action,role,id});
+    const permission = (role,action='grant') => visit('/api/access',admin,{action,role,id:'Director'});
     assert.equal((await notes()).status,403);
     assert.equal((await permission('notes_view')).status,204);
     assert.equal((await notes()).status,200);
@@ -98,19 +99,20 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/signins',admin,{})).status,405);
   const add={action:'add',character:'Example',discord:'tester',title:'Boss'};
   const project={action:'add',title:'Build',description:'Example',materials:'Wood'};
-  const access={action:'grant',id,roles:['roster_add','researcher']};
+  const access={action:'grant',id:'Director',roles:['roster_add','researcher']};
   assert.equal((await visit('/api/access',member,access)).status,403);
   assert.equal((await visit('/api/roster',member,add)).status,403);
   assert.equal((await visit('/api/access',admin,access,'https://wrong.test')).status,403);
   assert.equal((await visit('/api/access',admin,access)).status,204);
   const assigned = await (await visit('/api/access',admin)).json();
-  assert.deepEqual(assigned.rows.find(row => row.id === id && row.role === 'researcher'),
-    {id,role:'researcher',name:'Updated',username:'tester'});
+  assert.deepEqual(assigned.rows.find(row => row.id === 'Director' && row.role === 'researcher'),
+    {id:'Director',role:'researcher'});
   assert.equal((await visit('/api/roster',member,{...add,character:'Test\0suffix'})).status,400);
   assert.equal((await visit('/api/roster',member,{...add,extra:true})).status,400);
   for (const key of ['character','discord'])
     assert.equal((await visit('/api/roster',member,{...add,[key]:'<script>example</script>'})).status,400);
   assert.equal((await visit('/api/roster',member,add)).status,204);
+  assert.equal((await visit('/api/roster',member,{...add,title:'Director'})).status,403);
   const title = {action:'add',title:'Lead'};
   assert.equal((await visit('/api/titles',member,title)).status,403);
   assert.equal((await visit('/api/titles',admin,title)).status,204);
@@ -120,7 +122,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/titles',admin,{action:'add',title:' lead '})).status,409);
   assert.equal((await visit('/api/titles',admin,{action:'remove',title:'Boss'})).status,204);
   const roster = await (await visit('/api/roster',member)).json();
-  assert.deepEqual(roster.titles,['Lead']);
+  assert.deepEqual(roster.titles,['Director','Other','Lead']);
   assert.equal(roster.rows[0].title,'Boss');
   assert.deepEqual(roster.rows[0].additionalTitles,['Lead']);
   assert.equal((await visit('/api/roster',member,add)).status,400);
@@ -144,7 +146,7 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/projects',member,editDetails)).status,403);
   assert.equal((await (await visit('/api/roster',member)).json()).rows[0].character,'Example');
   const assignment = {action:'assign',id:saved.id,memberId:1};
-  const grantAssignment = {action:'grant',id,role:'project_assign'};
+  const grantAssignment = {action:'grant',id:'Director',role:'project_assign'};
   assert.equal((await visit('/api/projects',member,assignment)).status,403);
   assert.equal((await visit('/api/access',admin,grantAssignment)).status,204);
   assert.equal((await (await visit('/api/roster',member)).json()).canAssign,true);
@@ -156,18 +158,18 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/projects',member,assignment)).status,403);
   const remove={action:'delete',id:1};
   assert.equal((await visit('/api/projects',member,remove)).status,403);
-  const promote={action:'grant',id};
+  const promote={action:'grant',id:'Director'};
   assert.equal((await visit('/api/admins',member,promote)).status,403);
   assert.equal((await visit('/api/admins',admin,{action:'revoke',id:env.ROSTER_ADMIN_ID})).status,400);
   assert.equal((await visit('/api/admins',admin,promote)).status,204);
   assert.equal((await visit('/api/admins',admin,promote)).status,409);
   assert.equal((await (await visit('/api/session',member)).json()).admin,true);
   assert.equal((await visit('/api/signins',member)).status,200);
-  const third = '333333333333333333';
+  const third = 'Other';
   const removeAdmin = {action:'revoke',id:third};
   assert.equal((await visit('/api/admins',member,{action:'grant',id:third})).status,204);
   assert.equal((await visit('/api/admins',member,removeAdmin)).status,403);
-  assert.equal((await visit('/api/admins',member,{action:'delegate',id})).status,403);
+  assert.equal((await visit('/api/admins',member,{action:'delegate',id:'Director'})).status,403);
   assert.equal((await visit('/api/access',member)).status,200);
   const ownerId=env.ROSTER_ADMIN_ID;
   await env.DB.prepare('INSERT INTO role_grants VALUES (?,?)').bind(ownerId,'researcher').run();
@@ -182,15 +184,15 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.ok(protectedSession.owner && protectedSession.admin);
   assert.equal(await env.DB.prepare('SELECT role FROM role_grants WHERE discord_id=?').bind(ownerId).first('role'),'researcher');
   assert.equal((await visit('/api/projects',member,remove)).status,204);
-  assert.equal((await visit('/api/admins',admin,{action:'revoke',id})).status,204);
-  assert.equal((await visit('/api/admins',admin,{action:'delegate',id})).status,204);
+  assert.equal((await visit('/api/admins',admin,{action:'revoke',id:'Director'})).status,204);
+  assert.equal((await visit('/api/admins',admin,{action:'delegate',id:'Director'})).status,204);
   const delegated=await (await visit('/api/session',member)).json();
   assert.ok(delegated.canRevoke && !delegated.admin);
   assert.equal((await visit('/api/signins',member)).status,403);
   assert.equal((await visit('/api/admins',member,{action:'revoke',id:ownerId})).status,400);
   assert.equal((await visit('/api/admins',member,promote)).status,403);
   assert.equal((await visit('/api/admins',member,removeAdmin)).status,204);
-  assert.equal((await visit('/api/admins',admin,{action:'undelegate',id})).status,204);
+  assert.equal((await visit('/api/admins',admin,{action:'undelegate',id:'Director'})).status,204);
   assert.equal((await visit('/api/admins',member,removeAdmin)).status,403);
   assert.equal((await visit('/api/access',member)).status,403);
   assert.equal((await visit('/api/projects',member,project)).status,204);
@@ -201,8 +203,27 @@ test('Worker with local D1: sign in, grants, projects, roster and logout',async 
   assert.equal((await visit('/api/projects',member,gather)).status,403);
   assert.equal((await visit('/api/projects',admin,gather)).status,204);
   assert.deepEqual((await latest()).materialStates,['gathered']);
-  assert.equal((await visit('/api/access',admin,{action:'revoke',role:'researcher',id})).status,204);
+  assert.equal((await visit('/api/access',admin,{action:'revoke',role:'researcher',id:'Director'})).status,204);
   assert.equal((await visit('/api/projects',member,project)).status,403);
+  // An extra roster title can grant access without assigning this project.
+  const editProject = {...project,action:'edit',id:(await latest()).id};
+  const changeTitle = title => env.DB.prepare("UPDATE employees SET title=? WHERE id=-1").bind('Director\n'+title).run();
+  for (const [title,canEdit,projectEdit] of [['Research Assistant',false,false],['Researcher',true,false],['Architect',true,true]]) {
+    await changeTitle(title);
+    const response = await visit('/api/notes',member);
+    assert.equal(response.status,200);
+    const notes = await response.json();
+    assert.equal(notes.canEdit,canEdit);
+    assert.equal(notes.canDelete,false);
+    assert.equal((await visit('/api/notes',member,{action:'add',title:'Test',description:'Draft'})).status,canEdit ? 201 : 403);
+    assert.equal(Boolean((await latest()).canEditDetails),projectEdit);
+    assert.equal((await visit('/api/projects',member,editProject)).status,projectEdit ? 204 : 403);
+  }
+  assert.equal((await visit('/api/projects',member,{...editProject,memberIds:[]})).status,403);
+  assert.equal((await visit('/api/projects',member,{action:'delete',id:editProject.id})).status,403);
+  await changeTitle('Other');
+  assert.equal((await visit('/api/projects',member,editProject)).status,403);
+  assert.equal((await visit('/api/notes',member)).status,403);
   for (const origin of ['null','https://wrong.test'])
     assert.equal((await visit('/logout',member,{},origin)).status,403);
   assert.equal((await visit('/api/session',member)).status,200);

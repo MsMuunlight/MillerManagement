@@ -1,9 +1,9 @@
 import { listNotes, noteRights, noteWrite } from '../notes.mjs';
 import { materialWrite, materialKeys, editAssigned, assignMember, listProjects, listMembers, projectRow, projectWrites } from '../projects.mjs';
 import { validChange } from '../security.mjs';
-import { listSignIns, listGrants } from '../signins.mjs';
+import { listSignIns } from '../signins.mjs';
 import { employeeFields, employeeRow, listChanges, saveTitle, titleChange, titleList } from '../titles.mjs';
-import { adminChange, adminRights, checkAdmin, listAdmins, listRevokers, permits } from '../admins.mjs';
+import { effectiveRoles, listGrants, validTarget, canChangeMember, adminChange, adminRights, checkAdmin, listAdmins, listRevokers, permits } from '../admins.mjs';
 
 const queries = {
   notes: listNotes,
@@ -16,7 +16,7 @@ const queries = {
 };
 const valid = (v, max) => typeof v === 'string' && v.trim() && v.length <= max;
 
-async function change(db, page, data, titles, adminId, account = null) {
+async function change(db, page, data, titles, rights, account = null) {
   const {action, id, title, character, discord, description, materials, image = ''} = data ?? {};
   const run = async (sql,...args) => {
     const result = await db.prepare(sql).bind(...args).run();
@@ -24,20 +24,21 @@ async function change(db, page, data, titles, adminId, account = null) {
   };
   if (page === 'access') {
     const roles = data?.roles ?? [data?.role];
-    if (!['grant','revoke'].includes(action) || typeof id !== 'string' || id === adminId ||
-        !/^[1-9]\d{16,19}$/.test(id) || !Array.isArray(roles) || !roles.length || roles.length > 6 ||
-        !roles.every(r => ['researcher','roster_add','roster_editor','project_assign','notes_view','notes_edit'].includes(r))) return 400;
-    const sql = action === 'grant' ? 'INSERT OR IGNORE INTO role_grants(discord_id,role) VALUES (?,?)'
-      : 'DELETE FROM role_grants WHERE discord_id=? AND role=?';
+    if (!['grant','revoke'].includes(action) || !validTarget(id,titles,action === 'revoke') || !Array.isArray(roles) || !roles.length || roles.length > 7 ||
+        !roles.every(r => ['researcher','roster_add','roster_editor','project_assign','notes_view','notes_edit','project_edit'].includes(r))) return 400;
+    const sql = action === 'grant' ? 'INSERT OR IGNORE INTO title_permissions(title,role) VALUES (?,?)'
+      : 'DELETE FROM title_permissions WHERE title=? AND role=?';
     await db.batch(roles.map(role => db.prepare(sql).bind(id,role)));
     return 204;
   }
   if (action !== 'add' && (!Number.isSafeInteger(id) || id < 1)) return 400;
   if (page === 'roster') {
+    const previous = action === 'add' ? null : await db.prepare('SELECT title,discord FROM employees WHERE id=?').bind(id).first();
+    const fields = action === 'remove' ? null : employeeFields(data,titles,previous?.title);
+    if (action !== 'remove' && !fields) return 400;
+    if (!rights.owner && !canChangeMember(rights,previous,fields,
+      (await db.prepare('SELECT title AS id,role FROM title_permissions').all()).results)) return 403;
     if (action === 'remove') return run('DELETE FROM employees WHERE id=?',id);
-    const previous = action === 'edit' ? await db.prepare('SELECT title FROM employees WHERE id=?').bind(id).first('title') : null;
-    const fields = employeeFields(data, titles, previous ?? '');
-    if (!fields) return 400;
     if (action === 'add')
       return run('INSERT INTO employees(character,discord,title) VALUES (?,?,?)',...fields);
     if (action !== 'edit') return 400;
@@ -96,7 +97,7 @@ export async function api(request, env, page, session, titles) {
     if (request.method !== 'GET') return empty(405);
     return Response.json({rows:(await db.prepare(listSignIns).all()).results});
   }
-  const roles = admin ? [] : (await db.prepare('SELECT role FROM role_grants WHERE discord_id=?')
+  const roles = admin ? [] : (await db.prepare(effectiveRoles)
     .bind(user.id).all()).results.map(row => row.role);
   const notes = noteRights(admin,roles);
   if (page === 'notes') {
@@ -124,8 +125,10 @@ export async function api(request, env, page, session, titles) {
   if (request.method === 'POST' && !validChange(page, data)) return empty(400);
   if (['access','admins'].includes(page) && request.method === 'POST' && data?.id === adminId)
     return empty(400);
+  if (['access','admins'].includes(page) && request.method === 'POST')
+    titles = titleList(titles,(await db.prepare(listChanges).all()).results);
   if (page === 'admins' && request.method === 'POST') {
-    const sql = adminChange(data,adminId);
+    const sql = adminChange(data,titles);
     if (!sql) return empty(400);
     const result = await db.prepare(sql).bind(data.id).run();
     return empty(result.meta.changes ? 204 : 409);
@@ -165,7 +168,7 @@ export async function api(request, env, page, session, titles) {
     return empty(result.meta.changes ? 204 : 409);
   }
   if (page === 'projects' && data.action === 'edit' && !canEdit)
-    return empty(await change(db,page,data,titles,adminId,user.id));
+    return empty(await change(db,page,data,titles,rights,user.id));
   if (!(data?.action === 'add' ? canAdd : canEdit)) return empty(403);
-  return empty(await change(db,page,data,titles,adminId));
+  return empty(await change(db,page,data,titles,rights));
 }
